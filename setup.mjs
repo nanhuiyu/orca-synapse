@@ -20,7 +20,7 @@ const manifest = {
   manifestVersion: 2,
   id: 'synapse-map',
   name: 'Synapse',
-  version: '0.5.0',
+  version: '0.6.0',
   license: 'MIT',
   description: '浏览 Orca 智能体会话历史，选取问答导入地图，从节点继续追问',
   engines: { orca: '>=1.4.276' },

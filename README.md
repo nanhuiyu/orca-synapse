@@ -10,7 +10,7 @@ Orca Synapse 是一个独立维护的项目，部分代码改编自 [liangmianya
 
 ## 适配对象与功能范围
 
-v0.5.0 提供三个画布入口。**Orca 侧栏**和 **VS Code 扩展侧栏**可直接在应用内使用。**独立 Web 工作台**可在本机浏览器中打开。
+v0.6.0 提供三个画布入口。**Orca 侧栏**和 **VS Code 扩展侧栏**可直接在应用内使用。**独立 Web 工作台**可在本机浏览器中打开。
 
 | 使用环境 | 在哪里打开地图 | 可以导入哪些会话 | 从节点继续追问 |
 | --- | --- | --- | --- |
@@ -109,7 +109,7 @@ orca plugin dev load ./plugin --json
 ```bash
 npm ci
 npm run package:vsix
-code --install-extension ./artifacts/orca-synapse-ide-0.5.0.vsix
+code --install-extension ./artifacts/orca-synapse-ide-0.6.0.vsix
 ```
 
 点击活动栏的 Synapse 图标，或按 `Ctrl+Shift+P` 运行 `Synapse: Open Conversation Map`。要让助手读写地图，可按客户端的配置格式复制 MCP 配置，详见[扩展使用说明](vscode-extension/README.md)。

@@ -3,7 +3,7 @@
   "publisher": "orca-synapse",
   "displayName": "Synapse Conversation Map",
   "description": "Explore branching conversations in a VS Code sidebar, import local Codex, Claude Code and DSH history, and share maps with MCP tools.",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "license": "MIT",
   "engines": {
     "vscode": "^1.85.0"

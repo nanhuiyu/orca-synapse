@@ -8,7 +8,7 @@ Orca Synapse is independently maintained. It adapts parts of [liangmianya/dsh-sy
 
 ## Supported environments and features
 
-Version 0.5.0 provides three canvas views. Open the **Orca sidebar** or **VS Code extension sidebar** inside the application, or run the **local Web workbench** in your browser.
+Version 0.6.0 provides three canvas views. Open the **Orca sidebar** or **VS Code extension sidebar** inside the application, or run the **local Web workbench** in your browser.
 
 | Environment | Open the map | Import history | Follow up from a node |
 | --- | --- | --- | --- |
@@ -89,7 +89,7 @@ To build and install from a checkout, run these commands in the repository root.
 ```bash
 npm ci
 npm run package:vsix
-code --install-extension ./artifacts/orca-synapse-ide-0.5.0.vsix
+code --install-extension ./artifacts/orca-synapse-ide-0.6.0.vsix
 ```
 
 Select **Synapse** in the Activity Bar or run **Synapse: Open Conversation Map** from the Command Palette. For clients using `mcpServers`, run **Synapse: Copy MCP Config JSON**. For editor-managed `.vscode/mcp.json`, run **Synapse: Copy VS Code MCP Config JSON** to get a `servers` object. Merge the entry into the local configuration. Refresh the copied path after an extension upgrade.

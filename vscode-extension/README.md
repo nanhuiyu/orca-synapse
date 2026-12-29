@@ -14,7 +14,7 @@
 ## 从 VSIX 安装
 
 1. 在运行扩展的机器上安装 Node.js 22.19.0 或更新版本。
-2. 在 VS Code 的扩展视图中打开「…」，选择「从 VSIX 安装」，选中 `orca-synapse-ide-0.5.0.vsix`。
+2. 在 VS Code 的扩展视图中打开「…」，选择「从 VSIX 安装」，选中 `orca-synapse-ide-0.6.0.vsix`。
 3. 点击活动栏的 Synapse 图标，或运行命令 `Synapse: Open Conversation Map`。
 
 VSIX 包含画布、历史读取器、桥接进程和 MCP 服务及其 JavaScript 依赖。安装时无需下载仓库或执行 npm 命令。
@@ -48,6 +48,6 @@ code --extensionDevelopmentPath="$PWD/vscode-extension"
 npm run test:vsix
 ```
 
-单独运行 `npm run package:vsix` 可生成 `artifacts/orca-synapse-ide-0.5.0.vsix`。打包使用文件白名单，随包保留第三方许可。测试会在临时目录解压 VSIX，运行桥接和 MCP 服务并验证 11 个工具和共享数据。
+单独运行 `npm run package:vsix` 可生成 `artifacts/orca-synapse-ide-0.6.0.vsix`。打包使用文件白名单，随包保留第三方许可。测试会在临时目录解压 VSIX，运行桥接和 MCP 服务并验证 11 个工具和共享数据。
 
 本地包使用 `orca-synapse` 作为 publisher 标识。公开分发前请核对市场发布者账号与清单是否一致，并补齐仓库地址。更改 publisher 会改变扩展 ID。

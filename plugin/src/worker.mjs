@@ -101,7 +101,7 @@ export default function activate(orca) {
   handle('map.search', (p) => db().search(p.mapId, p.query, p.offset))
   handle('mcp.info', () => {
     return {
-      version: '0.5.0',
+      version: '0.6.0',
       dbPath: db().dbPath,
       configJson: mcpConfigJson(serverPath, db().dbPath),
       tools: MCP_TOOLS,

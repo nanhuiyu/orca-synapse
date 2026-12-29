@@ -31,7 +31,7 @@ export function createLocalRpc({ mode, dataDir = process.env.SYNAPSE_HOME, local
     },
     'map.search': (p) => store.search(p.mapId, p.query, p.offset),
     'mcp.info': () => ({
-      version: '0.5.0',
+      version: '0.6.0',
       mode,
       dbPath: store.dbPath,
       configJson: mcpConfigJson(serverPath, store.dbPath, dataDir),
