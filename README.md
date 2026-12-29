@@ -94,6 +94,12 @@ orca plugin dev load ./plugin --json
 
 加载时请核对 [Orca 权限](#orca-权限与本机配置)，按提示批准后打开 Synapse 侧栏。
 
+#### 导入历史会话
+
+- 同名聊天可按 Agent、时间和会话编号末 8 位区分。目录中的消息数统计单条发言，预览只计算已配对的完整问答。工具记录会占用 Orca 最近 100 条记录的额度。
+- 找不到聊天正文或预览不全时，点击「改读此会话的本机日志」。可读取本机 Codex、Claude Code、DSH 日志，以及 Orca 保存的 Antigravity 会话数据库。读取后仍需确认导入。多个库匹配同一编号时会停止读取。
+- Antigravity 支持已验证的 Orca 本机 SQLite 格式（`agy-sessions/<配置目录>/conversations/<会话编号>.db`）。只取当前会话中的用户问题与对应的最后一条可见回答。独立 Web 和 IDE 不扫描这些数据库。
+
 ### IDE 侧栏
 
 扩展清单要求 VS Code API `^1.85.0`。在运行扩展的机器上安装 Node.js 22.19.0 或更新版本，然后在扩展视图的「…」菜单中选择「从 VSIX 安装」。安装包内置画布和 MCP 服务，无需启动独立 Web 服务。

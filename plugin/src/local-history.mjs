@@ -2,6 +2,7 @@ import { homedir } from 'node:os'
 import { isAbsolute, join, relative } from 'node:path'
 import { lstat, open, readdir, realpath } from 'node:fs/promises'
 import { SessionLogReader } from './dsh-log.mjs'
+import { readAntigravity } from './antigravity.mjs'
 
 const MAX_ENTRIES = 800
 
@@ -33,7 +34,8 @@ export async function withLogFile({ root, file, stamp }, read) {
 }
 
 export const supportsLocal = (agent, id) =>
-  ['codex', 'claude', 'dsh'].includes(agent) && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id)
+  ['codex', 'claude', 'dsh', 'antigravity'].includes(agent) &&
+  /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id)
 
 const text = (blocks) =>
   typeof blocks === 'string'
@@ -138,7 +140,16 @@ function parseLine(agent, row, add) {
 // Only called after an explicit "read local log" action for a catalog row.
 export async function readLocal(agent, id, selection) {
   if (!supportsLocal(agent, id)) throw Error('无效日志编号')
+  if (agent === 'antigravity') {
+    try {
+      return await readAntigravity(join(orcaConfigDir(), 'agy-sessions'), id)
+    } catch (e) {
+      if (/^(Antigravity |多个 Antigravity |未找到该编号)/.test(e.message)) throw e
+      throw Error('无法读取 Antigravity 会话库，请检查文件权限或版本是否兼容')
+    }
+  }
   const ring = []
+  let state
   let head = 0,
     limited = false
   function pushEntry(entry) {
@@ -197,6 +208,23 @@ export async function readLocal(agent, id, selection) {
           }
           if (row && typeof row === 'object') {
             parsedAny = true
+            if (agent === 'codex' && row.type === 'event_msg') {
+              const event = row.payload
+              if (
+                event?.type === 'task_started' ||
+                event?.type === 'user_message' ||
+                (event?.type === 'item_completed' && event.item?.type === 'UserMessage')
+              )
+                state = undefined
+              if (
+                event?.type === 'task_complete' ||
+                (event?.type === 'agent_message' && event.phase === 'final_answer') ||
+                (event?.type === 'item_completed' &&
+                  event.item?.type === 'AgentMessage' &&
+                  event.item.phase === 'final_answer')
+              )
+                state = 'done'
+            }
             parseLine(agent, row, add)
           }
         }
@@ -210,5 +238,5 @@ export async function readLocal(agent, id, selection) {
     )
   }
   const entries = head > 0 ? [...ring.slice(head), ...ring.slice(0, head)] : ring
-  return { entries, limited }
+  return { entries, limited, ...(state && { state }) }
 }

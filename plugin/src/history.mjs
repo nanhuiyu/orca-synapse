@@ -130,18 +130,38 @@ export class History {
       const info = await this.cli('show', id).catch(() => null)
       if (info?.orcaSessionId && uuid.test(info.orcaSessionId)) address = info.orcaSessionId
     }
+    const read = async () => {
+      if (!address) return null
+      return this.cli('read', 'orca_session_id:' + address, '--limit', '100').catch(() => null)
+    }
+    const matches = (data) => data && data.orcaSessionId === address && (data.agent || 'Orca') === agent
+    let state
     if (local) {
       if (!item.local) throw Error('不支持此来源的本机日志')
       transcript = await this.local(agent, id)
+      state = transcript.state
+      if (!state && item.running && address) {
+        const latest = await read()
+        if (matches(latest)) state = latest.state
+      }
     } else {
-      if (address)
-        transcript = await this.cli('read', 'orca_session_id:' + address, '--limit', '100').catch(
-          () => null,
-        )
-      if (!transcript || transcript.orcaSessionId !== address || (transcript.agent || 'Orca') !== agent)
-        throw Error('Orca 未提供匹配的聊天正文。可在原生历史面板恢复后，从「当前会话」导入。')
+      transcript = await read()
+      if (!matches(transcript) || !Array.isArray(transcript.entries)) {
+        const reason = !address
+          ? '历史编号无法定位到 Orca 聊天'
+          : transcript && !matches(transcript)
+            ? '返回的聊天编号或 Agent 与所选会话不同，已停止读取'
+            : '聊天正文暂时无法读取'
+        const recovery = item.local
+          ? '可改读同一编号的本机日志。'
+          : '请在原工作区恢复聊天，再从「当前会话」导入。'
+        throw Error('Orca 未提供匹配的聊天正文。' + reason + '。' + recovery)
+      }
+      state = transcript.state
     }
-    const parsed = parseTranscript({ ...transcript, state: item.running ? 'working' : transcript.state })
+    // The directory can lag behind the final reply. Only use it as a last resort.
+    state ||= item.running ? 'working' : undefined
+    const parsed = parseTranscript({ ...transcript, state })
     const { turns } = parsed
     const token = randomUUID()
     this.prune()
@@ -167,6 +187,8 @@ export class History {
     const suggested = item.untitled ? question.split('本次追问\n').at(-1) : item.title
     return {
       token,
+      local,
+      working: state === 'working',
       title: asTitle(suggested) || asTitle(item.title),
       limited: parsed.limited,
       skipped: parsed.skipped,

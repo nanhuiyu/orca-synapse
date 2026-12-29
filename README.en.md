@@ -74,6 +74,12 @@ Setup writes local executable paths to `plugin/orca-plugin.json`, `plugin/src/cl
 
 For external MCP clients, click **本机共享 · MCP** in the panel footer to copy your local JSON config (or merge the generated `mcp.local.json`, see [mcp.example.json](mcp.example.json)).
 
+#### Importing history
+
+Use the agent, timestamp and last eight characters of the session ID to distinguish identical titles. The catalog counts individual messages. A preview counts complete question and answer pairs. Tool events also occupy space in Orca's 100-record window.
+
+If the transcript is unavailable or incomplete, select **改读此会话的本机日志** to read the matching local log. Check the preview before confirming. In addition to Codex, Claude Code and DSH, the Orca panel can read the tested local Antigravity SQLite format under `agy-sessions/<profile>/conversations/<session-id>.db`. It checks the session ID, rejects ambiguous matches and takes the last visible reply for each question. The IDE and Web catalogs do not scan these databases.
+
 ### IDE sidebar
 
 The extension targets VS Code API `^1.85.0` and requires Node.js 22.19.0 or newer on the extension host. Choose **Extensions → … → Install from VSIX** and select the Synapse package. The VSIX includes the canvas, history reader, bridge and MCP server.

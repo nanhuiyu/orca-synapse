@@ -4,6 +4,8 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { randomUUID } from 'node:crypto'
+import { DatabaseSync } from 'node:sqlite'
+import { readAntigravity } from '../plugin/src/antigravity.mjs'
 import { zstdCompressSync } from 'node:zlib'
 import { Store } from '../plugin/src/store.mjs'
 import { History, providerAddress } from '../plugin/src/history.mjs'
@@ -19,6 +21,130 @@ function makeStore(t) {
   })
   return { dir, db }
 }
+
+test('finished transcripts override a stale directory flag without importing live drafts', async (t) => {
+  const { db } = makeStore(t)
+  const id = randomUUID(),
+    address = randomUUID()
+  const entries = [
+    { kind: 'message', role: 'user', text: 'last question' },
+    { kind: 'message', role: 'assistant', text: 'last answer' },
+  ]
+  let state = 'done',
+    returned = address,
+    localState
+  const history = new History(
+    db,
+    null,
+    async (method) =>
+      method === 'show'
+        ? { orcaSessionId: address }
+        : { agent: 'codex', orcaSessionId: returned, entries, state },
+    async () => ({ entries, state: localState }),
+  )
+  const row = { id, agent: 'codex', source: 'test', local: true, running: true }
+  history.catalog.set('row', row)
+  const preview = (local = false) => history.preview({ key: 'row', local })
+  assert.equal((await preview()).turns.length, 1)
+  assert.equal((await preview(true)).turns.length, 1)
+  returned = randomUUID()
+  await assert.rejects(preview(), /与所选会话不同/)
+  assert.equal((await preview(true)).turns.length, 0)
+  returned = address
+  state = undefined
+  assert.equal((await preview()).turns.length, 0)
+  localState = 'done'
+  assert.equal((await preview(true)).turns.length, 1)
+  row.running = false
+  state = 'working'
+  assert.equal((await preview()).turns.length, 0)
+})
+
+test('Antigravity reads only selected local turns and rejects ambiguous or invalid files', async (t) => {
+  const { dir, db } = makeStore(t)
+  const id = randomUUID()
+  function integer(value) {
+    const bytes = []
+    do {
+      bytes.push((value & 127) | (value > 127 ? 128 : 0))
+      value >>>= 7
+    } while (value)
+    return Buffer.from(bytes)
+  }
+  const field = (key, text) => {
+    const bytes = Buffer.from(text)
+    return Buffer.concat([integer(key * 8 + 2), integer(bytes.length), bytes])
+  }
+  function fixture(profile, session = id) {
+    const folder = join(dir, profile.repeat(32), 'conversations')
+    mkdirSync(folder, { recursive: true })
+    const file = join(folder, id + '.db')
+    const data = new DatabaseSync(file)
+    try {
+      data.exec(
+        'CREATE TABLE trajectory_meta(cascade_id TEXT); CREATE TABLE steps(idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_format INTEGER, step_payload BLOB)',
+      )
+      data.prepare('INSERT INTO trajectory_meta VALUES (?)').run(session)
+      const stmt = data.prepare(
+        'INSERT INTO steps(step_type,status,step_format,step_payload) VALUES(?,?,0,?)',
+      )
+      const add = (kind, fields, status = 3) =>
+        stmt.run(
+          kind,
+          status,
+          Buffer.concat([
+            Buffer.from([8, kind, 32, status]),
+            field(kind === 14 ? 19 : 20, Buffer.concat(fields)),
+          ]),
+        )
+      add(14, [
+        field(
+          2,
+          '[Conversation context carried over from an earlier agent in this chat.]\nold context\n[End of prior conversation context. Respond to the user’s message below.]\n\n真实提问',
+        ),
+      ])
+      add(15, [field(1, 'intermediate'), field(7, 'tool'), field(3, 'metadata')])
+      add(101, [field(1, 'task notification')])
+      add(15, [field(1, 'first reply')])
+      add(15, [field(8, 'final reply'), field(3, 'internal')])
+      add(14, [field(2, 'unfinished')])
+      add(15, [field(1, 'draft')], 1)
+    } finally {
+      data.close()
+    }
+    return file
+  }
+  const file = fixture('a')
+  const transcript = await readAntigravity(dir, id)
+  assert.equal(transcript.entries.length, 5)
+  const history = new History(
+    db,
+    null,
+    async () => {
+      throw Error('unknown')
+    },
+    async (_, key) => readAntigravity(dir, key),
+  )
+  history.catalog.set('a', { id, agent: 'antigravity', source: 'example', local: true })
+  await assert.rejects(history.preview({ key: 'a' }), /改读同一编号/)
+  const preview = await history.preview({ key: 'a', local: true })
+  assert.deepEqual(preview.turns, [{ question: '真实提问', answer: 'final reply' }])
+  assert.equal(preview.skipped, 1)
+  const target = history.commit({ title: 'fixture', token: preview.token, start: 0, end: 0 })
+  assert.equal(target.added, 1)
+  const replay = await history.preview({ key: 'a', local: true })
+  assert.equal(history.commit({ mapId: target.mapId, token: replay.token, start: 0, end: 0 }).added, 0)
+  await assert.rejects(readAntigravity(dir, '../escape'), /无效/)
+  await assert.rejects(readAntigravity(dir, randomUUID()), /未找到/)
+  const data = new DatabaseSync(file)
+  data.exec("UPDATE steps SET step_payload=x'0aff' WHERE idx=1")
+  data.close()
+  await assert.rejects(readAntigravity(dir, id), /格式/)
+  fixture('b', randomUUID())
+  await assert.rejects(readAntigravity(dir, id), /多个/)
+  rmSync(file)
+  await assert.rejects(readAntigravity(dir, id), /编号不匹配/)
+})
 
 test('providerAddress extracts a single valid orca_session_id from agent_provider_id diagnostics', () => {
   const id = randomUUID()
@@ -191,7 +317,7 @@ test('history lists across workspaces, resolves provider ids, batch-imports and 
   assert.equal(currentOnly.sessions[0].untitled, true)
   assert.match(currentOnly.sessions[0].title, /^未命名会话 · /)
   assert.equal(currentOnly.sessions[0].local, true)
-  assert.equal(currentOnly.sessions[1].local, false)
+  assert.equal(currentOnly.sessions[1].local, true)
 
   // Empty workspaceId queries all workspaces.
   const allSpaces = await history.list({ workspaceId: '' })
@@ -453,6 +579,24 @@ test('readLocal parses codex, claude, and dsh logs while blocking invalid IDs an
   assert.equal(codexTranscript.skipped, 1)
   assert.equal(codexTranscript.turns[0].answer, 'Codex 最终回答')
 
+  const completed = randomUUID()
+  const finalFile = join(codexDir, `rollout-test-${completed}.jsonl`)
+  const events = [
+    { type: 'user_message', message: '已经完成的问题' },
+    { type: 'agent_message', message: '最终回答' },
+    { type: 'task_complete' },
+  ]
+  const saveLog = () =>
+    writeFileSync(
+      finalFile,
+      events.map((payload) => JSON.stringify({ type: 'event_msg', payload })).join('\n') + '\n',
+    )
+  saveLog()
+  assert.equal((await readLocal('codex', completed)).state, 'done')
+  events.push({ type: 'user_message', message: '下一问' })
+  saveLog()
+  assert.notEqual((await readLocal('codex', completed)).state, 'done')
+
   // Claude log (filters isMeta, isSidechain, isCompactSummary, toolUseResult, API errors)
   const claudeId = randomUUID()
   const claudeDir = join(process.env.CLAUDE_CONFIG_DIR, 'projects', 'demo-proj')
@@ -580,7 +724,7 @@ test('readLocal parses codex, claude, and dsh logs while blocking invalid IDs an
   )
 
   // Validation and symlink protection
-  assert.equal(supportsLocal('antigravity', codexId), false)
+  assert.equal(supportsLocal('antigravity', codexId), true)
   assert.equal(supportsLocal('codex', '../escape'), false)
   await assert.rejects(() => readLocal('codex', '../escape'), /无效日志编号/)
   await assert.rejects(() => readLocal('codex', randomUUID()), /未找到可安全读取的本机日志/)

@@ -5,6 +5,7 @@ All notable changes to Orca Synapse are documented in this file.
 ## [0.5.0] - 2026-12-29
 
 ### Added
+- Add an explicit local log option for Antigravity sessions stored by Orca in the supported SQLite format.
 - Installable VSIX with a bundled MCP server, local history reader, sidebar assets and third-party licenses. Run `npm run test:vsix` to package and verify it outside the checkout.
 - Separate copy commands for portable `mcpServers` and editor-managed VS Code `servers` configurations.
 - **VS Code sidebar extension** (`vscode-extension/`) with a Webview, theme sync, a Node.js bridge and MCP configuration commands. Cursor, Windsurf, Kiro and Trae are compatibility targets that require local VSIX installation and the VS Code Webview API.
@@ -12,6 +13,8 @@ All notable changes to Orca Synapse are documented in this file.
 
 ### Fixed
 
+- Use the transcript or local completion state before the Orca history list's running flag. A stale flag no longer hides a completed final turn.
+- Distinguish same-title sessions by agent, timestamp and ID in previews. Separate catalog messages from importable turns and offer retries when Orca cannot resolve a transcript.
 - Orca, IDE and Web panels now detect moves and layout resets from another client without changing the map's content revision or sort order.
 - All views leave branch focus and recenter the remaining nodes when another client removes the focused node.
 

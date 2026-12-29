@@ -27,6 +27,7 @@ const files = [
     'panel.html',
     'panel.js',
     'dsh-log.mjs',
+    'antigravity.mjs',
     'import.mjs',
     'local-catalog.mjs',
     'local-history.mjs',

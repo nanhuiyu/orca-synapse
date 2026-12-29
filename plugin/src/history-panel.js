@@ -210,9 +210,10 @@ function createHistoryDialog({
           const line = [
             !catalog.scope && project,
             s.branch,
-            Number.isInteger(s.messageCount) && s.messageCount + ' 条消息',
-            s.running && '运行中',
+            Number.isInteger(s.messageCount) && '目录 ' + s.messageCount + ' 条消息',
+            s.running && '目录标记运行中',
             s.imported && '已导入',
+            '#' + s.id.slice(-8),
           ].filter(Boolean)
           info.append(tags, el('strong', s.title))
           if (line.length) info.append(el('div', line.join(' · '), 'hist-meta'))
@@ -288,7 +289,7 @@ function createHistoryDialog({
           'p',
           catalog?.mode === 'local'
             ? '仅预览选中的问答，直接从本机日志读取（最多保留近期 800 条消息事件）。'
-            : '仅预览选中的问答。默认读取 Orca 最近 100 条记录，工具过程也计入条数。',
+            : '目录消息数包含单条发言，导入按完整问答计轮。默认读取 Orca 最近 100 条记录（含工具过程）。改读本机日志需单独点击。',
         ),
         container,
         destination,
@@ -381,7 +382,22 @@ function createHistoryDialog({
           update()
         }
         head.append(el('strong', titleText), remove)
-        return head
+        const meta = el(
+          'div',
+          [
+            readableAgent(s.agent),
+            date(s.updatedAt),
+            '#' + s.id.slice(-8),
+            Number.isInteger(s.messageCount) && '目录 ' + s.messageCount + ' 条消息',
+          ]
+            .filter(Boolean)
+            .join(' · '),
+          'hist-meta',
+        )
+        meta.title = '会话编号 ' + s.id
+        const header = el('div')
+        header.append(head, meta)
+        return header
       }
       async function show(s, card, local = false) {
         loadingKeys.add(s.key)
@@ -413,15 +429,15 @@ function createHistoryDialog({
           syncDefaultTitle()
           card.replaceChildren(cardHeader(s, p.title || s.title, card))
           const info = [
-            readableAgent(s.agent),
             p.local ? '本机日志' : 'Orca',
             p.turns.length + ' 轮可导入',
             p.skipped && '跳过 ' + p.skipped + ' 轮',
             p.limited && '仅含近期记录',
+            p.working && '末轮可能仍在进行',
           ].filter(Boolean)
           card.append(el('p', info.join(' · ')))
           if (!p.turns.length)
-            card.append(el('p', '没有完整问答，可点右上角「移出」或返回列表更换会话。'))
+            card.append(el('p', '没有可配对的完整问答。未完成、中断或正文被截断的轮次会跳过。'))
           if (p.turns.length) {
             const range = el('div', undefined, 'row')
             const selectors = ['起始', '结束'].map((label, i) => {
@@ -462,16 +478,26 @@ function createHistoryDialog({
           }
         } catch (e) {
           if (seq !== generation || !chosen.has(s.key) || !card.isConnected) return
-          card.replaceChildren(cardHeader(s, s.title, card), el('p', e.message))
+          card.replaceChildren(cardHeader(s, s.title, card), el('p', '0 轮可导入 · ' + e.message))
           if (local && previous) {
             await show(s, card)
             if (seq === generation && chosen.has(s.key) && card.isConnected)
               card.append(el('p', e.message))
+          } else if (local && s.local && catalog?.mode !== 'local') {
+            card.append(button('重试读取本机日志', () => show(s, card, true)))
+          } else if (!local && catalog?.mode !== 'local') {
+            card.append(button('重试 Orca', () => show(s, card)))
           }
         } finally {
           loadingKeys.delete(s.key)
           if (seq !== generation || !chosen.has(s.key) || !card.isConnected) return
-          if (s.local && !local && !p?.local && (!p || p.limited || p.skipped || !p.turns.length))
+          if (
+            catalog?.mode !== 'local' &&
+            s.local &&
+            !local &&
+            !p?.local &&
+            (!p || p.limited || p.skipped || !p.turns.length)
+          )
             card.append(button('改读此会话的本机日志', () => show(s, card, true)))
           update()
         }

@@ -77,12 +77,12 @@ const history = new History(
         {
           sessionId: brokenNative,
           agent: 'antigravity',
-          title: '已清理的旧会话',
+          title: '文献阅读与整理',
           workspaceId: 'ws-lab',
           hostId: 'local',
           branch: null,
           updatedAt: Date.now() - 10800000,
-          messageCount: 2,
+          messageCount: 11,
           running: false,
         },
       ]
@@ -148,6 +148,13 @@ const history = new History(
           { kind: 'message', role: 'assistant', text: '声明 history:read 并调用 agent.listSessions。' },
         ],
       }
+    if (agent === 'antigravity' && id === brokenNative)
+      return {
+        entries: [
+          { kind: 'message', role: 'user', text: '本机恢复的问题' },
+          { kind: 'message', role: 'assistant', text: '本机恢复的回答' },
+        ],
+      }
     throw Error('no local log')
   },
 )
@@ -203,9 +210,16 @@ try {
   await page.locator('.hist-entry input').nth(3).check()
   await page.getByText('预览所选 · 3', { exact: true }).click()
   await page.waitForSelector('.hist-card:nth-child(3)')
-  // While the broken card is present, commit is disabled; removing it inline unblocks commit.
+  // Local recovery enables import even when Orca cannot resolve the chat.
   await page.locator('.hist-card').nth(2).getByText('Orca 未提供匹配的聊天正文').waitFor()
   assert.equal(await page.locator('.hist-bottom .primary').isDisabled(), true)
+  const recovered = page.locator('.hist-card').nth(2)
+  const metadata = await recovered.locator('.hist-meta').textContent()
+  assert.match(metadata, /Antigravity.*目录 11 条消息/)
+  assert.ok(metadata.includes(brokenNative.slice(-8)))
+  await recovered.getByText('改读此会话的本机日志').click()
+  await recovered.getByText('本机日志 · 1 轮可导入').waitFor()
+  assert.equal(await page.locator('.hist-bottom .primary').isDisabled(), false)
   await page.locator('.hist-card').nth(2).getByText('移出', { exact: true }).click()
   assert.equal(await page.locator('.hist-card').count(), 2)
   await page.getByText('2 个会话', { exact: true }).waitFor()
@@ -225,6 +239,7 @@ try {
   await page.locator('.hist-card').first().locator('select[aria-label="起始"]').selectOption('0')
   await page.locator('.hist-card').first().locator('select[aria-label="结束"]').selectOption('1')
 
+  await page.locator('.hist-card').first().scrollIntoViewIfNeeded()
   await page.screenshot({ path: 'artifacts/history-preview.png' })
   await page.locator('.hist-bottom .primary').click()
   await page.waitForSelector('article:nth-child(4)')
@@ -520,7 +535,8 @@ try {
     await webPage.getByText('本机会话日志（Codex / Claude Code / DeepSeek Harness）').waitFor()
     await webPage.locator('.hist-entry input').first().check()
     await webPage.getByText('预览所选 · 1', { exact: true }).click()
-    await webPage.getByText('Codex · 本机日志 · 1 轮可导入').waitFor()
+    await webPage.locator('.hist-card .hist-meta').filter({ hasText: 'Codex' }).waitFor()
+    await webPage.getByText('本机日志 · 1 轮可导入').waitFor()
     await webPage.locator('.hist-bottom .primary').click()
     await webPage.waitForSelector('article:nth-child(2)')
     assert.equal(webServer.store.graph(seedMap.id).nodes.length, 2)
