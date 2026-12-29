@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Synapse</title>
+    <link rel="stylesheet" href="panel.css" />
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path
+            d="M 8 12 C 12.5 12 11.5 5 16 5 M 8 12 C 12.5 12 11.5 19 16 19 M 2 12 a 3 3 0 1 0 6 0 a 3 3 0 1 0 -6 0 M 16 5 a 3 3 0 1 0 6 0 a 3 3 0 1 0 -6 0 M 16 19 a 3 3 0 1 0 6 0 a 3 3 0 1 0 -6 0"
+          /></svg
+        >Synapse
+      </div>
+      <button id="refresh" title="刷新地图" aria-label="刷新地图">↻</button
+      ><button id="import">导入会话</button><button class="primary" id="add">＋ 节点</button>
+    </header>
+    <nav>
+      <select id="maps" aria-label="切换地图"></select
+      ><button id="newMap" title="新建地图">＋ 地图</button>
+    </nav>
+    <div id="tools">
+      <input type="search" id="query" placeholder="搜索问题、回答或标签" aria-label="搜索" /><button
+        id="focus"
+      >
+        聚焦</button
+      ><button id="reset">重排</button>
+    </div>
+    <div id="results" hidden></div>
+    <div id="jobs" hidden aria-live="polite"></div>
+    <main id="canvas">
+      <div id="world">
+        <svg id="lines" width="1" height="1"></svg>
+        <div id="cards"></div>
+      </div>
+      <div id="empty" hidden>
+        <span>✳</span>
+        <h2>开始一张对话地图</h2>
+        <p>添加第一条问答，或从 Orca 选择会话。<br />保存在本机，已连接的 Agent 可通过 MCP 读写。</p>
+        <div class="row">
+          <button class="primary" id="begin">新建地图</button>
+          <button id="beginImport">导入会话</button>
+        </div>
+      </div>
+      <div id="zoom">
+        <button id="out" aria-label="缩小">−</button><button id="fit" title="适应画布">100%</button
+        ><button id="in" aria-label="放大">＋</button>
+      </div>
+    </main>
+    <footer>
+      <span id="count"></span><button id="remove" hidden>删除地图</button
+      ><button id="mcpInfo" title="查看 MCP 状态、工具与外部配置">本机共享 · MCP</button>
+    </footer>
+    <section id="sheet" hidden>
+      <div class="bar">
+        <strong id="heading"></strong><button id="close" aria-label="关闭">×</button>
+      </div>
+      <div id="body"></div>
+    </section>
+    <div role="status" id="toast" hidden></div>
+    <script src="graph.js"></script>
+    <script src="markdown.js"></script>
+    <script src="history-panel.js"></script>
+    <script src="panel.js"></script>
+  </body>
+</html>

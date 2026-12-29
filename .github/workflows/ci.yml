@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        node: [22, 24]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - name: Check the portable Orca manifest
+        run: |
+          npm run setup:portable
+          git diff --exit-code -- plugin/orca-plugin.json
+      - run: npm run format:check
+      - run: npm test
+      - run: npm run test:vsix
+        if: matrix.node == 24

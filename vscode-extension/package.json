@@ -1,0 +1,87 @@
+{
+  "name": "orca-synapse-ide",
+  "publisher": "orca-synapse",
+  "displayName": "Synapse Conversation Map",
+  "description": "Explore branching conversations in a VS Code sidebar, import local Codex, Claude Code and DSH history, and share maps with MCP tools.",
+  "version": "0.5.0",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other",
+    "Visualization"
+  ],
+  "activationEvents": [
+    "onView:synapse.mapView"
+  ],
+  "main": "./extension.cjs",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "synapse-sidebar",
+          "title": "Synapse",
+          "icon": "media/synapse.svg"
+        }
+      ]
+    },
+    "views": {
+      "synapse-sidebar": [
+        {
+          "type": "webview",
+          "id": "synapse.mapView",
+          "name": "Synapse"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "synapse.openMap",
+        "title": "Synapse: Open Conversation Map"
+      },
+      {
+        "command": "synapse.refresh",
+        "title": "Synapse: Refresh Map",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "synapse.copyMcpConfig",
+        "title": "Synapse: Copy MCP Config JSON"
+      },
+      {
+        "command": "synapse.copyVscodeMcpConfig",
+        "title": "Synapse: Copy VS Code MCP Config JSON"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "synapse.refresh",
+          "when": "view == synapse.mapView",
+          "group": "navigation"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Synapse",
+      "properties": {
+        "synapse.nodePath": {
+          "type": "string",
+          "default": "node",
+          "description": "Path to Node.js (>= 22.19.0) executable used to run Synapse SQLite bridge and MCP server."
+        },
+        "synapse.synapseHome": {
+          "type": "string",
+          "default": "",
+          "description": "Optional custom directory for maps.sqlite (defaults to ~/.synapse-local). Must match SYNAPSE_HOME used by MCP clients."
+        },
+        "synapse.serverRoot": {
+          "type": "string",
+          "default": "",
+          "description": "Optional path to a Synapse source checkout. Leave empty to use the runtime included with the extension."
+        }
+      }
+    }
+  }
+}
