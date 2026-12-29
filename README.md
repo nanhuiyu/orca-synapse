@@ -1,5 +1,7 @@
 # Orca Synapse
 
+[![下载最新版 VS Code 插件（VSIX）](https://img.shields.io/badge/VS%20Code-下载最新版插件%20%28VSIX%29-007ACC?style=for-the-badge)](https://github.com/nanhuiyu/orca-synapse/releases/latest/download/orca-synapse-ide.vsix)
+
 **把多个 Agent 的问答整理成一张共享地图，从任意节点查看上下文、比较分支或继续追问。**
 
 [English README](README.en.md) · [MIT 许可](LICENSE) · [快速开始](#快速开始) · [更新日志](CHANGELOG.md) · [贡献指南](CONTRIBUTING.md) · [第三方许可说明](THIRD_PARTY_NOTICES.md)
