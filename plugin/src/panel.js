@@ -43,7 +43,16 @@ if (isVsCode) {
 async function call(key, input = {}) {
   if (isOrca) {
     return window.orca.plugin.request(key, input, {
-      timeoutMs: ['agent.start', 'orca.preview'].includes(key) ? 65000 : 20000,
+      timeoutMs: [
+        'agent.start',
+        'agent.prepare',
+        'history.list',
+        'orca.preview',
+        'sync.bind',
+        'sync.now',
+      ].includes(key)
+        ? 65000
+        : 20000,
     })
   }
   if (isVsCode) {
@@ -277,8 +286,8 @@ function layout() {
     for (const kid of kids) place(kid, depth + 1)
     const row = kids.length ? (rows.get(kids[0]) + rows.get(kids.at(-1))) / 2 : nextRow++
     rows.set(node, row)
-    node.x ??= vertical ? row * 290 : depth * 322
-    node.y ??= vertical ? depth * 192 : row * 182
+    node.x ??= vertical ? row * (CARD_WIDTH + 38) : depth * (CARD_WIDTH + 72)
+    node.y ??= vertical ? depth * (CARD_HEIGHT + 48) : row * (CARD_HEIGHT + 36)
   }
   for (const n of nodes) if (!byId.has(n.parentId)) place(n, 0)
 }
@@ -331,6 +340,10 @@ function render() {
       el('span', readableAgent(n.agent), 'tag'),
       el('span', '#' + String(nodes.indexOf(n) + 1).padStart(2, '0')),
     )
+    if (n.quoted) {
+      meta.lastChild.before(el('span', '含引用'))
+      card.title = '点击查看引用、提问和完整回答'
+    }
     card.append(meta, el('strong', n.question), el('p', n.answer || '尚未记录回答'))
     if (n.tags?.length) {
       card.classList.add('has-tags')
@@ -459,6 +472,7 @@ async function refresh(id = current, recenter = false, quiet = false) {
   if (!maps.length) $('maps').add(new Option('暂无地图', ''))
   $('maps').value = next?.id || ''
   void guard(refreshJobs)(next?.id)
+  if (isOrca) void guard(refreshSyncBar)(next?.id)
   if (!graph && next) return
   if (next?.id !== current) {
     collapsed.clear()
@@ -552,7 +566,7 @@ $('add').onclick = () => compose()
 function compose(parent = null) {
   if (!current) return createMap(() => compose())
   const mapId = parent?.mapId ?? current
-  const root = sheet(parent ? '从此处开分支' : '新增根节点')
+  const root = sheet(parent ? '添加手记节点' : '新增根节点')
   if (parent) root.append(el('p', parent.question))
   const question = input('问题', 'textarea', '', 16000)
   question.rows = 3
@@ -669,6 +683,16 @@ async function detail(node) {
   const n = await call('map.turn', { id: node.id })
   if (selected !== node.id) return
   const root = sheet('问答详情 · ' + readableAgent(n.agent))
+  const agentRow = isOrca
+    ? (() => {
+        const bar = el('div', undefined, 'row detail-actions')
+        bar.append(
+          button('继续追问', () => agentDialog(n, { mode: 'auto' }), 'primary'),
+          button('开新分支', () => agentDialog(n, { mode: 'branch' }), 'branch-btn'),
+        )
+        return [bar]
+      })()
+    : []
   const row = el('div', undefined, 'row detail-actions')
   row.append(
     button('聚焦此分支', () => {
@@ -677,7 +701,7 @@ async function detail(node) {
       render()
       fit()
     }),
-    button('＋ 开分支', () => compose(n), 'primary'),
+    button('＋ 添加手记', () => compose(n), isOrca ? undefined : 'primary'),
   )
   const ops = el('div', undefined, 'row detail-actions')
   ops.append(
@@ -718,14 +742,24 @@ async function detail(node) {
   }
   const answerEl = n.answer ? el('div', undefined, 'md') : el('p', '尚未记录回答')
   if (n.answer) answerEl.append(renderMarkdown(n.answer))
+  const attachActions = isOrca
+    ? (() => {
+        const bar = el('div', undefined, 'row detail-actions')
+        bar.append(
+          button('在此处同步当前会话', () => syncDialog(n)),
+          button('在此处接入 Orca 问答', () => importDialog(n)),
+        )
+        return [bar]
+      })()
+    : [button('在此处接入本机会话问答', () => importDialog(n))]
   root.append(
-    ...(isOrca ? [button('交给 Agent 追问', () => agentDialog(n), 'primary')] : []),
+    ...agentRow,
     row,
     ops,
     el('div', n.question, 'full question'),
     tagBar,
     answerEl,
-    button(isOrca ? '在此处接入 Orca 问答' : '在此处接入本机会话问答', () => importDialog(n)),
+    ...attachActions,
   )
 }
 async function mcpInfoDialog() {
@@ -869,71 +903,175 @@ guard(async () => {
   setInterval(refreshWhenIdle, 4000)
 })()
 
-async function agentDialog(node) {
-  const root = sheet('交给 Agent 追问')
-  const pending = el('p', '正在读取当前工作区可用的 Agent…')
+async function agentDialog(node, { mode = 'auto' } = {}) {
+  const forceBranch = mode === 'branch'
+  const root = sheet(forceBranch ? '开新分支 · 新建会话' : '继续追问')
+  const pending = el(
+    'p',
+    forceBranch ? '正在读取当前工作区可用的 Agent…' : '正在检查可用 Agent 与原会话状态…',
+  )
   root.append(pending)
-  const options = await call('agent.choices')
+  const retry = () => button('重新读取 Agent 列表', () => agentDialog(node, { mode }))
+  let options
+  try {
+    options = await call('agent.choices', forceBranch ? {} : { parentId: node.id })
+  } catch (error) {
+    if (pending.isConnected) {
+      pending.textContent = error.message || '读取 Agent 列表失败'
+      root.append(retry())
+    }
+    return
+  }
   if (!pending.isConnected) return
   pending.textContent = '工作区 · ' + options.workspace
   if (!options.agents.length) {
-    pending.textContent = '当前工作区没有可用的 Agent。'
+    pending.textContent = '当前工作区没有可用的 Agent，请检查 Orca 的 Agent 设置。'
+    root.append(retry())
     return
   }
-  const choices = input('新建 Orca 聊天', 'select')
-  for (const a of options.agents) choices.add(new Option(a.name, a.id, false, a.default))
-  const depth = input('继承范围 · 沿当前节点向上', 'select')
+  const continuation = options.continuation || null
+  const canContinue = !forceBranch && Boolean(continuation?.available)
+  let modeSelect = null
+  let continueHint = null
+  if (canContinue) {
+    modeSelect = input('发送方式', 'select')
+    modeSelect.add(
+      new Option(
+        '在原会话继续（' +
+          readableAgent(continuation.agent) +
+          ' · #' +
+          continuation.sessionId.slice(-8) +
+          '）',
+        'continue',
+        true,
+        true,
+      ),
+    )
+    modeSelect.add(new Option('新建会话开分支（携带上下文）', 'branch'))
+    continueHint = el(
+      'div',
+      '将直接追加到原聊天（#' +
+        continuation.sessionId.slice(-8) +
+        '），保留原对话完整上下文，无需重复发送历史问答。',
+      'agent-hint live',
+    )
+    root.append(continueHint)
+  } else if (!forceBranch && continuation?.reason) {
+    root.append(el('div', continuation.reason, 'agent-hint'))
+  }
+  const branchControls = el('div')
+  const preferredAgent =
+    [continuation?.agent, node.agent].find((id) => id && options.agents.some((a) => a.id === id)) || null
+  const choicesLabel = el('label', '新建 Orca 聊天')
+  const choices = el('select')
+  for (const a of options.agents)
+    choices.add(new Option(a.name, a.id, false, preferredAgent ? a.id === preferredAgent : a.default))
+  choicesLabel.append(choices)
+  const depthLabel = el('label', '继承范围 · 沿当前节点向上')
+  const depth = el('select')
   for (const n of [1, 3, 6, 12, 40])
     depth.add(new Option(n === 1 ? '仅当前节点' : '最近 ' + n + ' 轮', n, false, n === 6))
-  const question = input('你的追问', 'textarea', '', 4000)
+  depthLabel.append(depth)
+  branchControls.append(choicesLabel, depthLabel)
+  root.append(branchControls)
+  const question = input(forceBranch ? '新分支的问题' : '你的追问', 'textarea', '', 4000)
   question.rows = 4
-  question.placeholder = '希望这个 Agent 接着做什么？'
   const pre = el('div')
   const reset = () => pre.replaceChildren()
+  const syncModeUi = () => {
+    const isContinue = canContinue && modeSelect.value === 'continue'
+    branchControls.hidden = isContinue
+    if (continueHint) continueHint.hidden = !isContinue
+    question.placeholder = isContinue
+      ? '希望原会话里的 Agent 接着做什么？'
+      : forceBranch
+        ? '想从当前节点分叉探索什么？'
+        : '希望这个 Agent 接着做什么？'
+    reset()
+  }
+  if (modeSelect) modeSelect.onchange = syncModeUi
   choices.onchange = depth.onchange = question.oninput = reset
+  syncModeUi()
   root.append(
     button(
       '预览将发送的内容',
       async () => {
-        const input = {
-          agent: choices.value,
+        const selectedMode = canContinue ? modeSelect.value : 'branch'
+        const selectedAgent = selectedMode === 'continue' ? continuation.agent : choices.value
+        const req = {
+          agent: selectedAgent,
           workspaceId: options.workspaceId,
           parentId: node.id,
           limit: Number(depth.value),
           question: question.value,
+          mode: selectedMode,
         }
-        const p = await call('agent.prepare', input)
+        const p = await call('agent.prepare', req)
+        const currentMode = canContinue ? modeSelect.value : 'branch'
+        const currentAgent = currentMode === 'continue' ? continuation.agent : choices.value
         if (
           !pre.isConnected ||
-          input.question !== question.value ||
-          input.agent !== choices.value ||
-          input.limit !== Number(depth.value)
+          req.question !== question.value ||
+          req.agent !== currentAgent ||
+          req.mode !== currentMode ||
+          req.limit !== Number(depth.value)
         )
           return
+        const isContinue = p.mode === 'continue'
         const text = el('details', undefined, 'preview')
+        const formatted = el('div', undefined, 'md prompt-preview')
+        const raw = el('div', p.prompt, 'full')
+        raw.hidden = true
+        const toggle = button('查看 Markdown 原文', () => {
+          raw.hidden = !raw.hidden
+          formatted.hidden = !raw.hidden
+          toggle.textContent = raw.hidden ? '查看 Markdown 原文' : '查看排版'
+        })
+        text.ontoggle = () => {
+          if (text.open && !formatted.hasChildNodes()) formatted.append(renderMarkdown(p.prompt))
+        }
         text.append(
-          el('summary', p.agentName + ' · ' + p.count + ' 轮 · 查看发送全文'),
-          el('div', p.prompt, 'full'),
+          el(
+            'summary',
+            isContinue
+              ? p.agentName + ' · 原会话 #' + p.sessionId.slice(-8) + ' · 查看发送内容'
+              : p.agentName + ' · ' + p.count + ' 轮 · 查看发送全文',
+          ),
+          toggle,
+          formatted,
+          raw,
         )
         const warning = el(
           'p',
-          (p.omitted ? '已省略更早的轮次。' : '') +
-            (p.truncated ? '当前节点超长，已截断。' : '') +
-            '将在「' +
-            p.workspace +
-            '」新开聊天，可能消耗额度并使用工作区权限。最终回答将自动写入共享地图。',
+          isContinue
+            ? '将在原聊天（#' +
+                p.sessionId.slice(-8) +
+                '）直接追加本条追问，可能消耗额度并使用工作区权限。最终回答将自动写入共享地图。'
+            : (p.omitted ? '已省略更早的轮次。' : '') +
+                (p.truncated ? '当前节点超长，已截断。' : '') +
+                '将在「' +
+                p.workspace +
+                '」新开聊天，可能消耗额度并使用工作区权限。最终回答将自动写入共享地图。',
         )
         const send = button(
-          '确认发送给 ' + p.agentName,
+          isContinue ? '确认追加到原会话（' + p.agentName + '）' : '确认发送给 ' + p.agentName,
           async () => {
             if (!pre.isConnected) return
-            const status = el('p', '正在启动 ' + p.agentName + '，请勿重复发送…')
+            const status = el(
+              'p',
+              isContinue
+                ? '正在向原会话（' + p.agentName + '）发送追问，请勿重复发送…'
+                : '正在启动 ' + p.agentName + '，请勿重复发送…',
+            )
             root.replaceChildren(status)
             try {
               await call('agent.start', { id: p.id })
               if (status.isConnected) closeSheet()
             } catch (err) {
-              if (status.isConnected) status.textContent = '请检查任务状态和 Orca 新聊天，避免重复发送。'
+              if (status.isConnected)
+                status.textContent = isContinue
+                  ? '请检查任务状态和 Orca 原聊天，避免重复发送。'
+                  : '请检查任务状态和 Orca 新聊天，避免重复发送。'
               throw err
             } finally {
               await refreshJobs(current)
@@ -1012,4 +1150,284 @@ async function refreshJobs(mapId) {
     if (job.note) item.append(el('div', job.note, 'job-note'))
     list.append(item)
   }
+}
+
+let syncSeq = 0,
+  syncSignature = ''
+function shortTime(ms) {
+  if (!ms) return ''
+  return new Date(ms).toLocaleTimeString('zh-CN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  })
+}
+async function refreshSyncBar(mapId) {
+  const bar = $('syncBar')
+  if (!isOrca || !mapId) {
+    syncSignature = ''
+    bar.hidden = true
+    bar.replaceChildren()
+    return
+  }
+  const seq = ++syncSeq
+  let bindings
+  try {
+    bindings = await call('sync.list', { mapId })
+  } catch {
+    return
+  }
+  if (seq !== syncSeq || mapId !== current) return
+  const activeCount = bindings.filter((b) => b.autoSync).length
+  const sig = JSON.stringify([mapId, bindings.length, activeCount])
+  if (sig === syncSignature) return
+  syncSignature = sig
+  bar.hidden = false
+  bar.replaceChildren()
+  const status = el(
+    'span',
+    !bindings.length
+      ? '未关联 Orca 对话'
+      : activeCount
+        ? '● 自动追更 · ' + bindings.length + ' 个会话'
+        : '已关联 ' + bindings.length + ' 个会话（已暂停）',
+    'sync-status' + (activeCount ? ' live' : ''),
+  )
+  if (!bindings.length) {
+    bar.append(
+      status,
+      button('关联当前会话', () => syncDialog()),
+    )
+    return
+  }
+  const syncNowBtn = button('立即同步', async () => {
+    syncNowBtn.disabled = true
+    try {
+      const res = await call('sync.now', { mapId })
+      await refresh(mapId)
+      if (res.added > 0 && res.id) {
+        const target = nodes.find((n) => n.id === res.id)
+        if (target) center(target)
+      }
+      if (res.errors?.length) {
+        notify(
+          (res.added ? '已同步 ' + res.added + ' 条新问答，' : '') +
+            res.errors.length +
+            ' 个会话读取失败，可在管理中查看',
+        )
+      } else if (res.added > 0) {
+        notify('已同步 ' + res.added + ' 条新问答')
+      } else if (res.working) {
+        notify('已是最新，当前回复完成后将自动同步')
+      } else {
+        notify('所有已关联会话均为最新')
+      }
+    } finally {
+      if (syncNowBtn.isConnected) syncNowBtn.disabled = false
+    }
+  })
+  bar.append(
+    status,
+    syncNowBtn,
+    button('管理', () => syncDialog()),
+  )
+}
+async function syncDialog(parent = null) {
+  if (!current) return createMap(() => syncDialog(parent))
+  const mapId = parent?.mapId ?? current
+  const root = sheet(parent ? '同步会话到此节点' : '会话同步 · 实时追更')
+  let loadSeq = 0
+  let autoEnabled = true
+  async function load() {
+    const seq = ++loadSeq
+    root.replaceChildren(el('p', '正在读取当前工作区的 Orca 对话…'))
+    const [bindings, liveResult] = await Promise.all([
+      call('sync.list', { mapId }).catch(() => []),
+      call('history.list', { live: true }).catch((error) => ({
+        error: error.message || '读取活跃会话失败',
+      })),
+    ])
+    if (seq !== loadSeq || !root.isConnected) return
+    root.replaceChildren()
+    if (parent) {
+      root.append(
+        el(
+          'p',
+          '新问答将作为分支追加到「' +
+            (parent.question.length > 60 ? parent.question.slice(0, 60) + '…' : parent.question) +
+            '」下方。',
+        ),
+      )
+    } else {
+      root.append(el('p', '仅同步你主动关联的会话；已同步内容保存在本机共享地图中。'))
+    }
+    const boundBySession = new Map(bindings.map((b) => [b.sessionId, b]))
+    if (bindings.length) {
+      const boundSec = el('section', undefined, 'sync-section')
+      const head = el('div', undefined, 'sync-section-head')
+      head.append(
+        el('strong', '已关联到此地图（' + bindings.length + '）'),
+        button('全部同步', async () => {
+          const res = await call('sync.now', { mapId })
+          await refresh(mapId)
+          notify(
+            res.added > 0
+              ? '已同步 ' + res.added + ' 条新问答'
+              : res.working
+                ? '已是最新，进行中的轮次完成后将自动同步'
+                : '已是最新',
+          )
+          await load()
+        }),
+      )
+      boundSec.append(head)
+      for (const b of bindings) {
+        const card = el('div', undefined, 'sync-item')
+        const tags = el('div', undefined, 'hist-tags')
+        tags.append(
+          el('span', readableAgent(b.agent), 'tag'),
+          el('span', b.autoSync ? '自动追更中' : '已暂停', 'chip ' + (b.autoSync ? 'chip-ok' : '')),
+          el('span', '#' + b.sessionId.slice(-8)),
+        )
+        const metaParts = [
+          b.lastSyncedAt ? '上次同步 ' + shortTime(b.lastSyncedAt) : '',
+          b.anchorParentId ? '挂载在分支下' : '挂载在根节点',
+        ].filter(Boolean)
+        const ops = el('div', undefined, 'row')
+        ops.append(
+          button('立即同步', async () => {
+            const res = await call('sync.now', { bindingId: b.id })
+            await refresh(mapId)
+            notify(
+              res.added > 0
+                ? '已同步 ' + res.added + ' 条新问答'
+                : res.working
+                  ? '暂无已完成的新问答，当前回复完成后将自动同步'
+                  : '已是最新',
+            )
+            await load()
+          }),
+          button(b.autoSync ? '暂停自动' : '开启自动', async () => {
+            await call('sync.toggle', { id: b.id, autoSync: !b.autoSync })
+            await refreshSyncBar(mapId)
+            await load()
+          }),
+        )
+        if (b.lastNodeId) {
+          ops.append(
+            button('定位末节点', async () => {
+              await reveal({ id: b.lastNodeId, mapId })
+            }),
+          )
+        }
+        ops.append(
+          button(
+            '解绑',
+            async () => {
+              await call('sync.unbind', { id: b.id })
+              notify('已解除会话关联（已导入节点保留）')
+              await refreshSyncBar(mapId)
+              await load()
+            },
+            'subtle-danger',
+          ),
+        )
+        card.append(tags, el('strong', b.title))
+        if (metaParts.length) card.append(el('div', metaParts.join(' · '), 'hist-meta'))
+        if (b.note) card.append(el('div', b.note, 'sync-note'))
+        card.append(ops)
+        boundSec.append(card)
+      }
+      root.append(boundSec)
+    }
+
+    const liveSec = el('section', undefined, 'sync-section')
+    const liveHead = el('div', undefined, 'sync-section-head')
+    liveHead.append(
+      el('strong', '当前工作区的活跃 Orca 对话'),
+      button('刷新列表', () => load()),
+    )
+    const autoLabel = el('label', undefined, 'sync-check')
+    const autoBox = el('input')
+    autoBox.type = 'checkbox'
+    autoBox.checked = autoEnabled
+    autoBox.onchange = () => {
+      autoEnabled = autoBox.checked
+    }
+    autoLabel.append(autoBox, el('span', '关联后持续自动同步新问答'))
+    liveSec.append(liveHead, autoLabel)
+    if (liveResult.error) {
+      liveSec.append(el('p', liveResult.error))
+    } else if (!liveResult.sessions?.length) {
+      liveSec.append(el('p', '当前工作区暂无活跃 Orca 对话。你也可以通过「导入会话」选择历史记录。'))
+    } else {
+      for (const s of liveResult.sessions) {
+        const card = el('div', undefined, 'sync-item')
+        const tags = el('div', undefined, 'hist-tags')
+        tags.append(
+          el('span', readableAgent(s.agent), 'tag'),
+          el('span', s.running ? '进行中' : '已完成', 'chip ' + (s.running ? 'chip-warn' : '')),
+          el('span', '#' + s.id.slice(-8)),
+        )
+        const ops = el('div', undefined, 'row')
+        const existing = boundBySession.get(s.id)
+        if (existing) {
+          ops.append(
+            el('span', '已关联到此地图', 'chip chip-ok'),
+            button('立即同步', async () => {
+              const res = await call('sync.now', { bindingId: existing.id })
+              await refresh(mapId)
+              notify(
+                res.added > 0
+                  ? '已同步 ' + res.added + ' 条新问答'
+                  : res.working
+                    ? '已是最新，进行中的轮次完成后将自动同步'
+                    : '已是最新',
+              )
+              await load()
+            }),
+          )
+        } else {
+          ops.append(
+            button(
+              parent ? '同步到此节点' : '关联并同步',
+              async () => {
+                const res = await call('sync.bind', {
+                  mapId,
+                  sessionId: s.id,
+                  agent: s.agent,
+                  title: s.title,
+                  parentId: parent?.id ?? null,
+                  autoSync: autoBox.checked,
+                })
+                await refresh(mapId)
+                await refreshSyncBar(mapId)
+                if (res.added > 0 && res.id) {
+                  await reveal({ id: res.id, mapId })
+                  notify(
+                    '已同步 ' +
+                      res.added +
+                      ' 条新问答' +
+                      (autoBox.checked ? '，后续新回复将自动追加' : ''),
+                  )
+                } else {
+                  closeSheet()
+                  notify(
+                    res.working
+                      ? '已关联会话，待本轮回答完成后将自动同步'
+                      : '已关联会话，当前暂无可新增问答',
+                  )
+                }
+              },
+              'primary',
+            ),
+          )
+        }
+        card.append(tags, el('strong', s.title), ops)
+        liveSec.append(card)
+      }
+    }
+    root.append(liveSec)
+  }
+  await load()
 }

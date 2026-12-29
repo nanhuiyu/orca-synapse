@@ -59,7 +59,7 @@ if (upstreamDir) {
     here('plugin/src/graph.js'),
     [
       '// Adapted from dsh-synapse app.js (MIT). See THIRD_PARTY_NOTICES.md.',
-      'const CARD_WIDTH = 252, CARD_HEIGHT = 144',
+      'const CARD_WIDTH = 300, CARD_HEIGHT = 180',
       between('connectorPath', 'connectorPathFromElements'),
       between('conversationThreadScope', 'scopedConversationCards'),
       between('conversationGraphView', 'revealConversationThread').replace(

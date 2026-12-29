@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import { parseTranscript } from './import.mjs'
+import { parseTranscript, previewTurn, questionBody } from './import.mjs'
 import { readLocal, supportsLocal } from './local-history.mjs'
+import { resolveWorkspace } from './workspace.mjs'
 
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
 const generic =
@@ -51,12 +52,13 @@ export class History {
     let rows, truncated
     if (live) {
       if (!ctx?.workspaceId) throw Error('请先打开工作区')
-      const data = await this.cli('list', '--worktree', 'id:' + ctx.workspaceId)
+      const { selector, worktreeId } = await resolveWorkspace(ctx.workspaceId, this.cli)
+      const data = await this.cli('list', '--worktree', selector)
       rows = data.agents
-        .filter((a) => a.orcaSessionId && a.worktreeId === ctx.workspaceId)
+        .filter((a) => a.orcaSessionId && a.worktreeId === worktreeId)
         .map((a) => ({
           sessionId: a.orcaSessionId,
-          workspaceId: a.worktreeId,
+          workspaceId: ctx.workspaceId,
           title: a.title,
           agent: a.agent || 'Orca',
           running: a.state === 'working',
@@ -174,25 +176,29 @@ export class History {
     const sources = [source]
     if (address && !item.live) sources.push(sourceKey('live', agent, address))
     const sessionId = address || source
+    const question = questionBody(turns[0]?.question || '')
+    const suggested = item.untitled ? question : item.title
+    const suggestedTitle = asTitle(suggested) || asTitle(item.title)
     this.previews.set(token, {
       turns,
       sessionId,
       provider: item.live ? null : source,
       sources,
       agent,
+      title: suggestedTitle,
+      syncable: uuid.test(sessionId),
       expires: Date.now() + 300000,
       bytes,
     })
-    const question = turns[0]?.question || ''
-    const suggested = item.untitled ? question.split('本次追问\n').at(-1) : item.title
     return {
       token,
       local,
       working: state === 'working',
-      title: asTitle(suggested) || asTitle(item.title),
+      title: suggestedTitle,
+      syncable: uuid.test(sessionId),
       limited: parsed.limited,
       skipped: parsed.skipped,
-      turns: turns.map((t) => ({ question: t.question.slice(0, 112), answer: t.answer.slice(0, 90) })),
+      turns: turns.map(previewTurn),
     }
   }
   get(token) {
@@ -212,7 +218,7 @@ export class History {
       throw Error('一次可导入 1–8 个会话')
     const seen = new Set()
     const groups = selections.map(({ token, start, end }) => {
-      const { turns, sessionId, provider, agent, sources } = this.get(token)
+      const { turns, sessionId, provider, agent, sources, title, syncable } = this.get(token)
       if (seen.has(sessionId)) throw Error('同一会话只能选择一次')
       seen.add(sessionId)
       if (
@@ -227,6 +233,8 @@ export class History {
         sessionId,
         provider,
         sources,
+        title,
+        bindSync: !!payload.autoSync && !!syncable,
         turns: turns.slice(start, end + 1).map((t) => ({ ...t, agent })),
       }
     })

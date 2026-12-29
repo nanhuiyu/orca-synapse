@@ -22,6 +22,43 @@ function makeStore(t) {
   return { dir, db }
 }
 
+test('a quoted final follow-up stays visible before and after import without changing the original', async (t) => {
+  const { db } = makeStore(t)
+  const id = randomUUID()
+  const reply = '还是不行，请再检查。'
+  const question = '> ' + '很长的引用。'.repeat(40) + '\r\n> 第二行\r\n\r\n' + reply
+  const answer = '最终结果。'.repeat(50) + '末尾。'
+  const history = new History(db, null, async () => ({
+    orcaSessionId: id,
+    agent: 'codex',
+    state: 'done',
+    limited: true,
+    entries: [
+      { kind: 'message', role: 'user', text: question },
+      { kind: 'message', role: 'assistant', text: '进度' },
+      { kind: 'tool' },
+      { kind: 'message', role: 'assistant', text: answer },
+    ],
+  }))
+  history.catalog.set('row', { id, agent: 'codex', source: 'test', live: true, untitled: true })
+  const p = await history.preview({ key: 'row' })
+  assert.equal(p.turns[0].question, reply)
+  assert.equal(p.title, reply)
+  assert.equal(history.full({ token: p.token, index: 0 }).question, question)
+  const result = history.commit({ token: p.token, title: '引用测试', start: 0, end: 0 })
+  const card = db.graph(result.mapId).nodes[0]
+  assert.equal(card.question, reply)
+  assert.equal(card.quoted, true)
+  assert.equal(db.search(result.mapId, '第二行')[0].question, reply)
+  assert.equal(db.outline(result.mapId).branches[0].question, reply)
+  assert.equal(db.node(card.id).question, question)
+  assert.equal(db.node(card.id).answer, answer)
+  for (const text of ['> 仅有引用', '> 5\n同段含义', '正文\n\n> 引用']) {
+    db.append({ mapId: result.mapId, question: text })
+    assert.equal(db.graph(result.mapId).nodes.at(-1).question, text)
+  }
+})
+
 test('finished transcripts override a stale directory flag without importing live drafts', async (t) => {
   const { db } = makeStore(t)
   const id = randomUUID(),

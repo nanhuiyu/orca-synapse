@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import activate, { deactivate } from '../plugin/src/worker.mjs'
 import { Store } from '../plugin/src/store.mjs'
 import { History } from '../plugin/src/history.mjs'
+import { SessionSync } from '../plugin/src/sync.mjs'
 import { fakeHost } from './agent-fixture.mjs'
 import { startWebServer } from '../web.mjs'
 import { spawn } from 'node:child_process'
@@ -26,6 +27,72 @@ const agyNative = randomUUID(),
   agyOrca = randomUUID()
 const brokenNative = randomUUID()
 let listCalls = 0
+
+const agyTurns = [
+  { kind: 'message', role: 'user', text: '文献对比的核心维度有哪些？' },
+  { kind: 'message', role: 'assistant', text: '研究对象、数据尺度、控制变量与误差来源。' },
+]
+const mockCli = async (action, ...args) => {
+  if (action === 'worktree.show') return { worktree: { id: 'ws-main', address: 'id:ws-main' } }
+  if (action === 'list')
+    return {
+      agents: [
+        {
+          orcaSessionId: agyOrca,
+          worktreeId: 'ws-main',
+          agent: 'antigravity',
+          state: 'done',
+          title: '文献阅读与整理（当前对话）',
+          updatedAt: Date.now(),
+        },
+      ],
+      truncated: false,
+    }
+  if (action === 'show') {
+    if (args[0] === codexNative) return { orcaSessionId: codexOrca }
+    if (args[0] === dshNative) return { orcaSessionId: dshOrca }
+    if (args[0] === agyNative) return { orcaSessionId: agyOrca }
+  }
+  if (action === 'read') {
+    if (args[0] === 'orca_session_id:' + codexOrca)
+      return {
+        orcaSessionId: codexOrca,
+        agent: 'codex',
+        limited: true,
+        entries: [
+          { kind: 'message', role: 'user', text: '如何接入智能体会话历史？' },
+          {
+            kind: 'message',
+            role: 'assistant',
+            text: '声明 history:read 并调用 agent.listSessions。',
+          },
+        ],
+      }
+    if (args[0] === 'orca_session_id:' + dshOrca)
+      return {
+        orcaSessionId: dshOrca,
+        agent: 'dsh',
+        entries: [
+          { kind: 'message', role: 'user', text: '地表温度反演如何消除云层干扰？' },
+          { kind: 'message', role: 'assistant', text: '先做云掩膜过滤，再对晴空影像做归一化比较。' },
+          {
+            kind: 'message',
+            role: 'user',
+            text: '> ' + '上一轮的引用。'.repeat(24) + '\n\n需要哪些辅助气象数据？',
+          },
+          { kind: 'message', role: 'assistant', text: '建议配合近地面气温、风速与相对湿度观测。' },
+        ],
+      }
+    if (args[0] === 'orca_session_id:' + agyOrca)
+      return {
+        orcaSessionId: agyOrca,
+        agent: 'antigravity',
+        state: 'done',
+        entries: [...agyTurns],
+      }
+  }
+  throw Error('unexpected cli ' + action)
+}
 
 const history = new History(
   db,
@@ -93,50 +160,7 @@ const history = new History(
     }
     throw Error('unexpected host ' + method)
   },
-  async (action, ...args) => {
-    if (action === 'show') {
-      if (args[0] === codexNative) return { orcaSessionId: codexOrca }
-      if (args[0] === dshNative) return { orcaSessionId: dshOrca }
-      if (args[0] === agyNative) return { orcaSessionId: agyOrca }
-    }
-    if (action === 'read') {
-      if (args[0] === 'orca_session_id:' + codexOrca)
-        return {
-          orcaSessionId: codexOrca,
-          agent: 'codex',
-          limited: true,
-          entries: [
-            { kind: 'message', role: 'user', text: '如何接入智能体会话历史？' },
-            {
-              kind: 'message',
-              role: 'assistant',
-              text: '声明 history:read 并调用 agent.listSessions。',
-            },
-          ],
-        }
-      if (args[0] === 'orca_session_id:' + dshOrca)
-        return {
-          orcaSessionId: dshOrca,
-          agent: 'dsh',
-          entries: [
-            { kind: 'message', role: 'user', text: '地表温度反演如何消除云层干扰？' },
-            { kind: 'message', role: 'assistant', text: '先做云掩膜过滤，再对晴空影像做归一化比较。' },
-            { kind: 'message', role: 'user', text: '需要哪些辅助气象数据？' },
-            { kind: 'message', role: 'assistant', text: '建议配合近地面气温、风速与相对湿度观测。' },
-          ],
-        }
-      if (args[0] === 'orca_session_id:' + agyOrca)
-        return {
-          orcaSessionId: agyOrca,
-          agent: 'antigravity',
-          entries: [
-            { kind: 'message', role: 'user', text: '文献对比的核心维度有哪些？' },
-            { kind: 'message', role: 'assistant', text: '研究对象、数据尺度、控制变量与误差来源。' },
-          ],
-        }
-    }
-    throw Error('unexpected cli ' + action)
-  },
+  mockCli,
   async (agent, id) => {
     if (agent === 'codex' && id === codexNative)
       return {
@@ -158,6 +182,12 @@ const history = new History(
     throw Error('no local log')
   },
 )
+const sessionSync = new SessionSync(db, mockCli, { pollMs: 60000 })
+api['sync.list'] = (p) => sessionSync.list(p.mapId)
+api['sync.bind'] = (p) => sessionSync.bind(p)
+api['sync.now'] = (p) => sessionSync.syncNow(p)
+api['sync.toggle'] = (p) => sessionSync.toggle(p)
+api['sync.unbind'] = (p) => sessionSync.unbind(p)
 api['history.list'] = (p) => history.list(p)
 api['orca.preview'] = (p) => history.preview(p)
 api['orca.full'] = (p) => history.full(p)
@@ -226,6 +256,8 @@ try {
   assert.equal(await page.locator('.hist-bottom .primary').isDisabled(), false)
 
   // Trigger local log fallback on the limited Codex session, then expand a turn to test orca.full.
+  await page.getByText('仅含最近 100 条记录', { exact: false }).waitFor()
+  await page.getByText('2. 需要哪些辅助气象数据？', { exact: true }).waitFor()
   await page.getByText('改读此会话的本机日志', { exact: true }).click()
   await page.getByText('本机日志 · 2 轮可导入').waitFor()
   await page.locator('.hist-card details summary').first().click()
@@ -244,6 +276,18 @@ try {
   await page.locator('.hist-bottom .primary').click()
   await page.waitForSelector('article:nth-child(4)')
   assert.equal(db.list().length, 1)
+  const quoted = page.locator('article').filter({ hasText: '需要哪些辅助气象数据？' })
+  assert.equal(await quoted.locator('strong').textContent(), '需要哪些辅助气象数据？')
+  await quoted.getByText('含引用').waitFor()
+  await quoted.focus()
+  await quoted.press('Enter')
+  await page.locator('#body .question').waitFor()
+  assert.equal(
+    await page.locator('#body .question').textContent(),
+    '> ' + '上一轮的引用。'.repeat(24) + '\n\n需要哪些辅助气象数据？',
+  )
+  await page.locator('#body .md').getByText('建议配合近地面气温、风速与相对湿度观测。').waitFor()
+  await click('#close')
 
   // Re-open history to confirm imported badges appear, then close and remove temp map.
   await click('#import')
@@ -261,6 +305,13 @@ try {
   await click('#begin')
   await page.fill('#body input', '城市热岛研究')
   await click('#body .primary')
+  await click('#close')
+  await page.locator('#begin').getByText('添加第一条问答').waitFor()
+  for (const selector of ['#begin', '#beginImport']) {
+    const fits = await page.locator(selector).evaluate((el) => el.scrollWidth <= el.clientWidth)
+    assert.equal(fits, true, selector + ' should fit its label without clipping')
+  }
+  await click('#begin')
   await page.locator('textarea').first().fill('绿地如何影响城市夏季的地表温度？')
   await page
     .locator('textarea')
@@ -268,7 +319,7 @@ try {
     .fill('比较同一街区不同绿量下的温度变化，控制道路宽度和建筑朝向。')
   await click('#body .primary')
   await click('article')
-  await click('#body .row .primary')
+  await page.getByText('＋ 添加手记', { exact: true }).click()
   await page.locator('textarea').first().fill('如何选取样本？')
   await page.locator('textarea').last().fill('按街区类型分层抽样。')
   await click('#body .primary')
@@ -309,11 +360,23 @@ try {
   await page.screenshot({ path: 'artifacts/preview.png' })
 
   const fake = fakeHost(db)
-  api['agent.choices'] = () => fake.runs.choices()
+  let firstLookup = true
+  const choiceCalls = []
+  api['agent.choices'] = (p) => {
+    choiceCalls.push(p)
+    if (firstLookup) {
+      firstLookup = false
+      throw Error('Orca 找不到当前工作区')
+    }
+    return fake.runs.choices(p)
+  }
   api['agent.prepare'] = (p) => fake.runs.prepare(p)
   api['agent.start'] = (p) => fake.runs.start(p)
   await click('article')
-  await page.getByText('交给 Agent 追问', { exact: true }).click()
+  await page.getByText('开新分支', { exact: true }).click()
+  await page.getByText('Orca 找不到当前工作区').waitFor()
+  assert.equal(choiceCalls.at(-1)?.parentId, undefined, 'opening branch must skip continuation checks')
+  await page.getByText('重新读取 Agent 列表', { exact: true }).click()
   await page.locator('#body select').first().selectOption('dsh')
   await page.fill('#body textarea', '如何检验不同街区的差异？')
   await page.getByText('预览将发送的内容').click()
@@ -324,9 +387,33 @@ try {
     e.scrollTop = 0
   })
   await page.screenshot({ path: 'artifacts/agent-preview.png' })
+  await page.locator('#body details summary').click()
+  const preview = page.locator('#body .prompt-preview')
+  await preview.locator('.md-h2').first().waitFor()
+  assert.deepEqual(await preview.locator(':scope > .md-h2').allTextContents(), [
+    '用户提问',
+    '历史回答',
+    '本次追问',
+  ])
+  assert.equal(await preview.locator('blockquote').count(), 2)
+  assert.equal(
+    await preview
+      .locator(':scope > .md-h2')
+      .first()
+      .evaluate((el) => getComputedStyle(el).color),
+    'rgb(0, 114, 105)',
+  )
+  await preview.scrollIntoViewIfNeeded()
+  await page.screenshot({ path: 'artifacts/agent-markdown.png' })
+  await page.getByText('查看 Markdown 原文', { exact: true }).click()
+  const rawPrompt = await page.locator('#body .preview .full').textContent()
+  assert.ok(rawPrompt.endsWith('## 本次追问\n\n如何检验不同街区的差异？'))
+  await page.getByText('查看排版', { exact: true }).click()
+  await preview.waitFor()
   assert.equal(fake.prompt, null)
   await page.getByText('确认发送给 DeepSeek Harness').click()
   await page.waitForSelector('#jobs .job')
+  assert.equal(fake.prompt, rawPrompt)
   await fake.runs.poll()
   await click('#refresh')
   await page.waitForSelector('article:nth-child(4)')
@@ -334,6 +421,65 @@ try {
   await page.getByText('问答详情 · DeepSeek Harness', { exact: true }).waitFor()
   await page.getByText('最终回答', { exact: true }).last().waitFor()
   assert.equal(db.graph(mapId).nodes.at(-1).agent, 'dsh')
+
+  // Verify "继续追问" on this live tail node defaults to continuing in the original chat without launching.
+  const origCli = fake.cli.bind(fake)
+  const liveEntries = [
+    { kind: 'message', role: 'user', text: rawPrompt },
+    { kind: 'message', role: 'assistant', text: '最终回答' },
+  ]
+  fake.runs.command = async (op, ...args) => {
+    if (op === 'read') {
+      return {
+        orcaSessionId: fake.session,
+        kind: 'chat',
+        agent: 'dsh',
+        state: 'done',
+        limited: false,
+        entries: [...liveEntries],
+      }
+    }
+    if (op === 'send') {
+      const res = await origCli(op, ...args)
+      liveEntries.push(
+        { kind: 'message', role: 'user', text: args[2] },
+        { kind: 'message', role: 'assistant', text: '原会话里的续聊回答' },
+      )
+      return res
+    }
+    return origCli(op, ...args)
+  }
+  const launchesBefore = fake.commands.filter((c) => c === 'launch').length
+  await page.getByText('继续追问', { exact: true }).click()
+  await page.locator('.agent-hint.live').waitFor()
+  const modeSelect = page.locator('#body select').first()
+  assert.equal(await modeSelect.inputValue(), 'continue')
+  assert.equal(await page.getByLabel('继承范围 · 沿当前节点向上').isVisible(), false)
+  // Toggling mode to branch reveals Agent & context depth selectors, toggling back hides them.
+  await modeSelect.selectOption('branch')
+  assert.equal(await page.getByLabel('继承范围 · 沿当前节点向上').isVisible(), true)
+  await modeSelect.selectOption('continue')
+  assert.equal(await page.getByLabel('继承范围 · 沿当前节点向上').isVisible(), false)
+  await page.fill('#body textarea', '请在原会话里补充误差分析')
+  await page.getByText('预览将发送的内容').click()
+  await page.getByText('确认追加到原会话（DeepSeek Harness）').click()
+  await page.waitForTimeout(100)
+  assert.equal(
+    fake.commands.filter((c) => c === 'launch').length,
+    launchesBefore,
+    'continuing in original chat must not launch a new session',
+  )
+  await fake.runs.poll()
+  await click('#refresh')
+  await page.waitForSelector('article:nth-child(5)')
+  assert.equal(db.node(db.graph(mapId).nodes.at(-1).id).answer, '原会话里的续聊回答')
+  // Opening "继续追问" on the now non-tail node (article #3) explains fallback and shows new-chat controls.
+  await page.locator('article').nth(3).click()
+  await page.getByText('继续追问', { exact: true }).click()
+  await page.locator('.agent-hint:not(.live)').filter({ hasText: '最新一轮' }).waitFor()
+  assert.equal(await page.getByLabel('继承范围 · 沿当前节点向上').isVisible(), true)
+  await click('#close')
+  await page.locator('article').nth(3).click()
   fake.runs.close()
 
   // Attach a historical session directly under the currently viewed node.
@@ -344,7 +490,7 @@ try {
   await page.getByText('接入当前节点 · ').waitFor()
   assert.equal(await page.locator('select[aria-label="导入位置"]').isDisabled(), true)
   await page.locator('.hist-bottom .primary').click()
-  await page.waitForSelector('article:nth-child(5)')
+  await page.waitForSelector('article:nth-child(6)')
   assert.equal(db.graph(mapId).nodes.at(-1).parentId, db.graph(mapId).nodes[3].id)
 
   // 3. Test node edit, safe Markdown rendering, code-block copy, and single/subtree delete.
@@ -394,6 +540,23 @@ try {
   // Test footer MCP status & config sheet.
   await click('#close')
   await page.locator('article .node-tags .chip-ok').getByText('已采纳').waitFor()
+  const cardMetrics = await page
+    .locator('article.has-tags')
+    .first()
+    .evaluate((card) => {
+      const title = card.querySelector('strong')
+      const tags = card.querySelector('.node-tags')
+      return {
+        width: card.offsetWidth,
+        height: card.offsetHeight,
+        titleFontSize: parseFloat(getComputedStyle(title).fontSize),
+        tagsBottom: tags.offsetTop + tags.offsetHeight,
+      }
+    })
+  assert.equal(cardMetrics.width, 300)
+  assert.equal(cardMetrics.height, 180)
+  assert.equal(cardMetrics.titleFontSize, 13)
+  assert.ok(cardMetrics.tagsBottom <= cardMetrics.height - 6, 'tagged card content should not overflow')
   await page.fill('#query', '已采纳')
   await page.locator('#results button').getByText('如何校验采样方案与代码？').waitFor()
   await page.fill('#query', '')
@@ -405,24 +568,52 @@ try {
   await page.getByText('已复制 MCP JSON 配置').waitFor()
   await click('#close')
 
-  // Delete non-leaf node with reparenting first (node 3 has child node 4 -> child moves up).
+  // Delete non-leaf node with reparenting first (node 3 has children -> children move up).
   await page.locator('article').nth(3).click()
   await page.getByText('删除', { exact: true }).click()
-  await page.getByText('删除此节点及后续分支（共 2 个）', { exact: true }).waitFor()
+  await page.getByText('删除此节点及后续分支（共 3 个）', { exact: true }).waitFor()
   await page.getByText('仅删除此节点，子节点上移', { exact: true }).click()
   await page.waitForTimeout(150)
-  assert.equal(db.graph(mapId).nodes.length, 4)
+  assert.equal(db.graph(mapId).nodes.length, 5)
 
   // Delete a branch subtree via cascade on root's child after adding a leaf under it.
   const subParentId = db.graph(mapId).nodes[1].id
   db.append({ mapId, parentId: subParentId, question: '待删子叶', answer: '叶子内容', agent: '手记' })
   await click('#refresh')
-  await page.waitForSelector('article:nth-child(5)')
+  await page.waitForSelector('article:nth-child(6)')
   await page.locator(`article[data-id="${subParentId}"]`).click()
   await page.getByText('删除', { exact: true }).click()
   await page.getByText('删除此节点及后续分支（共 2 个）', { exact: true }).click()
   await page.waitForTimeout(150)
-  assert.equal(db.graph(mapId).nodes.length, 3)
+  assert.equal(db.graph(mapId).nodes.length, 4)
+
+  // Test live Orca session binding & incremental sync via #syncBar.
+  // The earlier Agent follow-up already auto-bound 1 session to this map.
+  await page.locator('#syncBar').getByText('● 自动追更 · 1 个会话').waitFor()
+  await page.locator('#syncBar').getByText('管理', { exact: true }).click()
+  await page.getByText('已关联到此地图（1）').waitFor()
+  await page.getByText('文献阅读与整理（当前对话）').waitFor()
+  await page.screenshot({ path: 'artifacts/sync-dialog.png' })
+  await page.getByText('关联并同步', { exact: true }).click()
+  await page.waitForSelector('article:nth-child(5)')
+  await page.locator('#syncBar').getByText('● 自动追更 · 2 个会话').waitFor()
+  const syncedFirstId = db.graph(mapId).nodes.at(-1).id
+  agyTurns.push(
+    { kind: 'message', role: 'user', text: '后续新增的第二轮对话' },
+    { kind: 'message', role: 'assistant', text: '增量同步到末节点后面。' },
+  )
+  await page.locator('#syncBar').getByText('管理', { exact: true }).click()
+  const agyCard = page.locator('.sync-item').filter({ hasText: '文献阅读与整理（当前对话）' }).first()
+  await agyCard.getByText('立即同步', { exact: true }).click()
+  await page.waitForSelector('article:nth-child(6)')
+  assert.equal(db.graph(mapId).nodes.at(-1).parentId, syncedFirstId)
+  while ((await page.getByText('解绑', { exact: true }).count()) > 0) {
+    await page.getByText('解绑', { exact: true }).first().click()
+    await page.waitForTimeout(100)
+  }
+  await click('#close')
+  await page.locator('#syncBar').getByText('关联当前会话').waitFor()
+  assert.equal(db.graph(mapId).nodes.length, 6)
 
   await click('#remove')
   await page.fill('#body input', '城市热岛研究')
@@ -482,7 +673,8 @@ try {
     assert.ok(await webPage.locator('#reset').isVisible())
     await webPage.getByText('问答详情 · Codex', { exact: true }).waitFor()
     await webPage.locator('.md strong').getByText('Web 工作台').waitFor()
-    assert.equal(await webPage.getByText('交给 Agent 追问', { exact: true }).count(), 0)
+    assert.equal(await webPage.getByText('继续追问', { exact: true }).count(), 0)
+    assert.equal(await webPage.getByText('开新分支', { exact: true }).count(), 0)
     await webPage.getByText('编辑', { exact: true }).click()
     const tagEditor = webPage.getByLabel('标签（每行一个，最多 8 个）')
     assert.equal(await tagEditor.inputValue(), '已采纳\nreview needed\none,two\n甲，乙')
@@ -736,6 +928,7 @@ try {
 
   console.log('Panel smoke passed')
 } finally {
+  sessionSync.close()
   db.close()
   await browser.close()
   deactivate()

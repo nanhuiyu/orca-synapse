@@ -1,6 +1,6 @@
 // Adapted from dsh-synapse app.js (MIT). See THIRD_PARTY_NOTICES.md.
 
-const CARD_WIDTH = 252, CARD_HEIGHT = 144
+const CARD_WIDTH = 300, CARD_HEIGHT = 180
 
 function connectorPath(fromPosition, toPosition) {
   const fromX = fromPosition.x + CARD_WIDTH

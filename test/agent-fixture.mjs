@@ -10,9 +10,15 @@ export function fakeHost(db) {
     requestId,
     prompt: null,
     commands: [],
+    calls: [],
     async cli(action, ...args) {
       h.commands.push(action)
+      h.calls.push([action, ...args])
       switch (action) {
+        case 'worktree.show':
+          return {
+            worktree: { id: h.rawId, address: { environment: 'local', worktree: h.workspaceId } },
+          }
         case 'installed':
           return {
             agents: [
@@ -21,6 +27,8 @@ export function fakeHost(db) {
             ],
           }
         case 'launch':
+          h.launchedAgent = args[args.indexOf('--agent') + 1]
+          if (h.launch) return h.launch
           return {
             outcome: {
               kind: h.terminal ? 'terminal' : 'structured',
@@ -29,7 +37,11 @@ export function fakeHost(db) {
             },
           }
         case 'show':
-          return { kind: 'chat', places: [], orcaSessionId: session }
+          return {
+            kind: 'chat',
+            places: h.places ?? [{ worktreeId: h.rawId ?? h.workspaceId, agent: h.launchedAgent }],
+            orcaSessionId: session,
+          }
         case 'send':
           if (args[0] !== 'orca_session_id:' + session) throw Error('agent_unknown')
           h.prompt = args[2]
@@ -43,6 +55,16 @@ export function fakeHost(db) {
             requestId,
           }
         case 'read':
+          if (!h.prompt)
+            return {
+              orcaSessionId: session,
+              kind: 'chat',
+              source: 'chat',
+              agent: h.launchedAgent,
+              entries: [],
+              limited: false,
+              ...h.initialRead,
+            }
           return {
             orcaSessionId: session,
             entries: [

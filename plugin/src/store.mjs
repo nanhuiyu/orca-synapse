@@ -3,10 +3,14 @@ import { randomUUID, createHash } from 'node:crypto'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { mkdirSync } from 'node:fs'
+import { followUpQuestion, questionBody, snippet } from './import.mjs'
 
 const MAX_NODES = 400
 const MAX_TAGS = 8
+const MAX_AUTO_SYNC = 20
+const UUID_RE = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
 const digest = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
+export const turnDigest = (question, answer) => digest([followUpQuestion(question) || question, answer])
 const originFor = (mapId, key) => (key.startsWith('mcp:') ? 'mcp:' : 'orca:') + digest([mapId, key])
 const requestHash = ({ parentId, question, answer, agent }, tags) =>
   digest([parentId, question, answer, agent, tags])
@@ -92,7 +96,38 @@ export class Store {
         nodeId TEXT REFERENCES nodes(id) ON DELETE SET NULL, payloadHash TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS requests_by_node ON mcp_requests(nodeId);
-      CREATE INDEX IF NOT EXISTS requests_by_map ON mcp_requests(mapId);`)
+      CREATE INDEX IF NOT EXISTS requests_by_map ON mcp_requests(mapId);
+      CREATE TABLE IF NOT EXISTS map_sessions(
+        id TEXT PRIMARY KEY,
+        mapId TEXT NOT NULL REFERENCES maps(id) ON DELETE CASCADE,
+        sessionId TEXT NOT NULL,
+        provider TEXT,
+        agent TEXT NOT NULL,
+        title TEXT NOT NULL,
+        anchorParentId TEXT REFERENCES nodes(id) ON DELETE SET NULL,
+        lastNodeId TEXT REFERENCES nodes(id) ON DELETE SET NULL,
+        autoSync INTEGER NOT NULL DEFAULT 1,
+        useLocal INTEGER NOT NULL DEFAULT 0,
+        lastSyncedAt INTEGER NOT NULL DEFAULT 0,
+        lastTurnHash TEXT NOT NULL DEFAULT '',
+        note TEXT NOT NULL DEFAULT '',
+        created INTEGER NOT NULL,
+        UNIQUE(mapId,sessionId)
+      );
+      CREATE INDEX IF NOT EXISTS map_sessions_by_map ON map_sessions(mapId);
+      CREATE INDEX IF NOT EXISTS map_sessions_auto ON map_sessions(autoSync);
+      CREATE TABLE IF NOT EXISTS map_session_turns(
+        bindingId TEXT NOT NULL REFERENCES map_sessions(id) ON DELETE CASCADE,
+        turnHash TEXT NOT NULL,
+        nodeId TEXT REFERENCES nodes(id) ON DELETE SET NULL,
+        PRIMARY KEY(bindingId,turnHash)
+      );
+      CREATE TABLE IF NOT EXISTS node_sessions(
+        nodeId TEXT PRIMARY KEY REFERENCES nodes(id) ON DELETE CASCADE,
+        sessionId TEXT NOT NULL,
+        agent TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS node_sessions_by_session ON node_sessions(sessionId);`)
     // Preserve retry keys still attached to nodes created by previous versions.
     const legacy = db.prepare(`SELECT * FROM nodes n WHERE origin GLOB 'mcp:*'
       AND NOT EXISTS (SELECT 1 FROM mcp_requests r WHERE r.origin=n.origin)`)
@@ -184,11 +219,19 @@ export class Store {
     const nodes = this.db
       .prepare(
         `SELECT n.id,parentId,agent,created, coalesce(origin LIKE 'orca:%',0) AS imported,
-      substr(question,1,90) AS question,substr(answer,1,96) AS answer,x,y FROM nodes n
+      question,substr(answer,1,180) AS answer,x,y FROM nodes n
       LEFT JOIN positions p ON p.id=n.id WHERE mapId=? ORDER BY n.rowid`,
       )
       .all(mapId)
-      .map((n) => ({ ...n, tags: tagMap.get(n.id) || [] }))
+      .map((n) => {
+        const body = questionBody(n.question)
+        return {
+          ...n,
+          question: snippet(body, 140),
+          quoted: body !== n.question,
+          tags: tagMap.get(n.id) || [],
+        }
+      })
     return { map, nodes }
   }
   outline(mapId) {
@@ -196,7 +239,7 @@ export class Store {
     const tagMap = this.tagsMap(mapId)
     const rows = this.db
       .prepare(
-        `SELECT id,parentId,agent,substr(question,1,120) AS question,substr(answer,1,160) AS answer
+        `SELECT id,parentId,agent,question,substr(answer,1,160) AS answer
         FROM nodes WHERE mapId=? ORDER BY rowid`,
       )
       .all(mapId)
@@ -232,6 +275,7 @@ export class Store {
     const branches = []
     for (const r of rows) {
       const { depth, rootId } = infoOf(r.id)
+      const question = questionBody(r.question)
       const kids = childCount.get(r.id) || 0
       const isLeaf = kids === 0
       const tags = tagMap.get(r.id) || []
@@ -245,7 +289,7 @@ export class Store {
         isLeaf,
         agent: r.agent,
         tags,
-        title: oneLine(r.question, 72),
+        title: oneLine(question, 72),
       })
       if (isLeaf) {
         branches.push({
@@ -254,7 +298,7 @@ export class Store {
           depth,
           agent: r.agent,
           tags,
-          question: oneLine(r.question, 90),
+          question: oneLine(question, 90),
           answerPreview: oneLine(r.answer, 110),
         })
       }
@@ -384,6 +428,14 @@ export class Store {
           .run(existing.parentId, existing.mapId, existing.id)
       }
       const marks = deletedIds.map(() => '?').join(',')
+      this.db
+        .prepare(`UPDATE map_sessions SET lastNodeId=? WHERE mapId=? AND lastNodeId IN (${marks})`)
+        .run(existing.parentId, existing.mapId, ...deletedIds)
+      this.db
+        .prepare(
+          `UPDATE map_sessions SET anchorParentId=? WHERE mapId=? AND anchorParentId IN (${marks})`,
+        )
+        .run(existing.parentId, existing.mapId, ...deletedIds)
       this.db.prepare(`DELETE FROM positions WHERE id IN (${marks})`).run(...deletedIds)
       this.db.prepare(`DELETE FROM nodes WHERE id IN (${marks})`).run(...deletedIds)
       if (
@@ -452,7 +504,14 @@ export class Store {
       let added = 0,
         id
       const mark = this.db.prepare('INSERT OR IGNORE INTO imported_sessions VALUES(?,?)')
-      for (const { sessionId, provider, turns, sources = [] } of groups) {
+      for (const {
+        sessionId,
+        provider,
+        turns,
+        sources = [],
+        bindSync = false,
+        title: groupTitle,
+      } of groups) {
         // Only link IDs explicitly resolved by Orca, never by text similarity.
         if (provider && provider !== sessionId)
           this.db
@@ -469,6 +528,7 @@ export class Store {
           identities.add(link.address)
         }
         id = parentId
+        const syncedTurns = []
         for (const turn of turns) {
           const [key, ...aliases] = [...identities].map((identity) =>
             JSON.stringify(['orca', identity, id, turn.question, turn.answer]),
@@ -476,11 +536,408 @@ export class Store {
           const saved = this.insert(mapId, id, turn, key, aliases)
           if (!saved.duplicate) added++
           id = saved.id
+          this.recordNodeSession(saved.id, sessionId, turn.agent)
+          syncedTurns.push({ question: turn.question, answer: turn.answer, nodeId: saved.id })
         }
         for (const source of sources) mark.run(mapId, source)
+        const existingBinding = this.db
+          .prepare('SELECT id,autoSync FROM map_sessions WHERE mapId=? AND sessionId=?')
+          .get(mapId, sessionId)
+        if (bindSync || existingBinding) {
+          this._upsertSessionBinding({
+            mapId,
+            sessionId,
+            provider: provider || null,
+            agent: turns[0].agent,
+            title: groupTitle || oneLine(questionBody(turns[0].question), 80) || sessionId.slice(-8),
+            anchorParentId: parentId,
+            lastNodeId: id,
+            autoSync: bindSync ? true : !!existingBinding?.autoSync,
+            syncedTurns,
+          })
+        }
       }
       return { added, id, mapId }
     })
+  }
+  _formatBinding(row) {
+    if (!row) return null
+    return { ...row, autoSync: !!row.autoSync, useLocal: !!row.useLocal }
+  }
+  listSessionBindings(mapId) {
+    this.map(mapId)
+    return this.db
+      .prepare(
+        `SELECT * FROM map_sessions WHERE mapId=?
+        ORDER BY autoSync DESC,lastSyncedAt DESC,created DESC`,
+      )
+      .all(mapId)
+      .map((r) => this._formatBinding(r))
+  }
+  allAutoSyncBindings(limit = MAX_AUTO_SYNC) {
+    return this.db
+      .prepare(
+        `SELECT * FROM map_sessions WHERE autoSync=1
+        ORDER BY lastSyncedAt ASC,created DESC LIMIT ?`,
+      )
+      .all(limit)
+      .map((r) => this._formatBinding(r))
+  }
+  getSessionBinding(id) {
+    return this._formatBinding(this.db.prepare('SELECT * FROM map_sessions WHERE id=?').get(id))
+  }
+  findSessionBinding(mapId, sessionId) {
+    return this._formatBinding(
+      this.db.prepare('SELECT * FROM map_sessions WHERE mapId=? AND sessionId=?').get(mapId, sessionId),
+    )
+  }
+  _upsertSessionBinding({
+    mapId,
+    sessionId,
+    provider = null,
+    agent,
+    title,
+    anchorParentId = null,
+    lastNodeId = null,
+    autoSync = true,
+    useLocal = false,
+    syncedTurns = [],
+  }) {
+    this.map(mapId)
+    const sid = field(sessionId, 160, '会话编号')
+    const ag = field(agent, 48, '来源')
+    const cleanTitle = oneLine(title, 120) || sid.slice(-8)
+    if (anchorParentId !== null && this.node(anchorParentId).mapId !== mapId)
+      throw Error('父节点属于另一张地图')
+    if (lastNodeId !== null && this.node(lastNodeId).mapId !== mapId) throw Error('节点属于另一张地图')
+    const now = Date.now()
+    const lastTurn = syncedTurns.at(-1)
+    const lastHash = lastTurn ? turnDigest(lastTurn.question, lastTurn.answer) : ''
+    const existing = this.db
+      .prepare('SELECT * FROM map_sessions WHERE mapId=? AND sessionId=?')
+      .get(mapId, sid)
+    let id
+    if (existing) {
+      id = existing.id
+      if (autoSync && !existing.autoSync) {
+        const activeCount = this.db
+          .prepare('SELECT COUNT(*) AS n FROM map_sessions WHERE autoSync=1')
+          .get().n
+        if (activeCount >= MAX_AUTO_SYNC)
+          throw Error('最多同时开启 ' + MAX_AUTO_SYNC + ' 个自动同步会话，请先暂停其他会话')
+      }
+      this.db
+        .prepare(
+          `UPDATE map_sessions
+          SET provider=coalesce(?,provider),agent=?,title=?,
+              anchorParentId=coalesce(?,anchorParentId),
+              lastNodeId=coalesce(?,lastNodeId),
+              autoSync=?,useLocal=?,lastSyncedAt=?,
+              lastTurnHash=CASE WHEN ?<>'' THEN ? ELSE lastTurnHash END,
+              note=''
+          WHERE id=?`,
+        )
+        .run(
+          provider,
+          ag,
+          cleanTitle,
+          anchorParentId,
+          lastNodeId,
+          autoSync ? 1 : 0,
+          useLocal ? 1 : 0,
+          now,
+          lastHash,
+          lastHash,
+          id,
+        )
+    } else {
+      if (autoSync) {
+        const activeCount = this.db
+          .prepare('SELECT COUNT(*) AS n FROM map_sessions WHERE autoSync=1')
+          .get().n
+        if (activeCount >= MAX_AUTO_SYNC)
+          throw Error('最多同时开启 ' + MAX_AUTO_SYNC + ' 个自动同步会话，请先暂停其他会话')
+      }
+      id = randomUUID()
+      this.db
+        .prepare(
+          `INSERT INTO map_sessions(
+            id,mapId,sessionId,provider,agent,title,anchorParentId,lastNodeId,
+            autoSync,useLocal,lastSyncedAt,lastTurnHash,note,created
+          ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'',?)`,
+        )
+        .run(
+          id,
+          mapId,
+          sid,
+          provider,
+          ag,
+          cleanTitle,
+          anchorParentId,
+          lastNodeId,
+          autoSync ? 1 : 0,
+          useLocal ? 1 : 0,
+          now,
+          lastHash,
+          now,
+        )
+    }
+    if (syncedTurns.length) {
+      const saveTurn = this.db.prepare(
+        'INSERT OR IGNORE INTO map_session_turns(bindingId,turnHash,nodeId) VALUES(?,?,?)',
+      )
+      for (const t of syncedTurns) {
+        saveTurn.run(id, turnDigest(t.question, t.answer), t.nodeId ?? null)
+      }
+    }
+    return this.getSessionBinding(id)
+  }
+  upsertSessionBinding(input) {
+    return this.transaction(() => this._upsertSessionBinding(input))
+  }
+  setSessionAutoSync(bindingId, autoSync) {
+    return this.transaction(() => {
+      const existing = this.getSessionBinding(bindingId)
+      if (!existing) throw Error('找不到已关联会话')
+      if (autoSync && !existing.autoSync) {
+        const activeCount = this.db
+          .prepare('SELECT COUNT(*) AS n FROM map_sessions WHERE autoSync=1')
+          .get().n
+        if (activeCount >= MAX_AUTO_SYNC)
+          throw Error('最多同时开启 ' + MAX_AUTO_SYNC + ' 个自动同步会话，请先暂停其他会话')
+      }
+      this.db
+        .prepare("UPDATE map_sessions SET autoSync=?,note='' WHERE id=?")
+        .run(autoSync ? 1 : 0, bindingId)
+      return this.getSessionBinding(bindingId)
+    })
+  }
+  setSessionNote(bindingId, note, { pause = false } = {}) {
+    return this.transaction(() => {
+      const existing = this.getSessionBinding(bindingId)
+      if (!existing) return null
+      this.db
+        .prepare(
+          'UPDATE map_sessions SET note=?,autoSync=CASE WHEN ? THEN 0 ELSE autoSync END WHERE id=?',
+        )
+        .run(String(note || '').slice(0, 200), pause ? 1 : 0, bindingId)
+      return this.getSessionBinding(bindingId)
+    })
+  }
+  unbindSession(bindingId) {
+    return this.transaction(() => {
+      this.db.prepare('DELETE FROM map_sessions WHERE id=?').run(bindingId)
+      return true
+    })
+  }
+  syncSessionTurns(bindingId, { turns, title = null, sources = [] }) {
+    return this.transaction(() => {
+      const b = this.getSessionBinding(bindingId)
+      if (!b) return { added: 0, skipped: true }
+      const now = Date.now()
+      const cleanTitle = title ? oneLine(title, 120) || b.title : b.title
+      const mark = this.db.prepare('INSERT OR IGNORE INTO imported_sessions VALUES(?,?)')
+      for (const source of sources) mark.run(b.mapId, source)
+      if (!turns.length) {
+        this.db
+          .prepare("UPDATE map_sessions SET lastSyncedAt=?,title=?,note='' WHERE id=?")
+          .run(now, cleanTitle, b.id)
+        return { added: 0, id: b.lastNodeId, mapId: b.mapId, binding: this.getSessionBinding(b.id) }
+      }
+      const hashes = turns.map((t) => turnDigest(t.question, t.answer))
+      const knownRows = this.db
+        .prepare('SELECT turnHash FROM map_session_turns WHERE bindingId=?')
+        .all(b.id)
+      const known = new Set(knownRows.map((r) => r.turnHash))
+      let startIndex = 0
+      if (b.lastTurnHash) {
+        let matched = -1
+        for (let i = hashes.length - 1; i >= 0; i--) {
+          if (hashes[i] === b.lastTurnHash) {
+            matched = i
+            break
+          }
+        }
+        if (matched >= 0) startIndex = matched + 1
+      }
+      if (startIndex === 0 && known.size) {
+        for (let i = hashes.length - 1; i >= 0; i--) {
+          if (known.has(hashes[i])) {
+            startIndex = i + 1
+            break
+          }
+        }
+      }
+      if (startIndex === 0 && b.lastNodeId) {
+        const chainHashes = new Set()
+        let cur = b.lastNodeId
+        let hops = 0
+        while (cur && hops++ < 60) {
+          const row = this.db
+            .prepare('SELECT parentId,question,answer FROM nodes WHERE id=? AND mapId=?')
+            .get(cur, b.mapId)
+          if (!row) break
+          chainHashes.add(turnDigest(row.question, row.answer))
+          cur = row.parentId
+        }
+        for (let i = hashes.length - 1; i >= 0; i--) {
+          if (chainHashes.has(hashes[i])) {
+            startIndex = i + 1
+            break
+          }
+        }
+      }
+      let parentId = b.lastNodeId ?? b.anchorParentId ?? null
+      if (parentId !== null) {
+        const exists = this.db
+          .prepare('SELECT 1 FROM nodes WHERE id=? AND mapId=?')
+          .get(parentId, b.mapId)
+        if (!exists) parentId = null
+      }
+      const links = this.db
+        .prepare('SELECT provider,address FROM import_links WHERE mapId=? AND (provider=? OR address=?)')
+        .all(b.mapId, b.provider || b.sessionId, b.sessionId)
+      const identities = new Set([b.provider || b.sessionId, b.sessionId])
+      for (const link of links) {
+        identities.add(link.provider)
+        identities.add(link.address)
+      }
+      const saveTurn = this.db.prepare(
+        'INSERT OR IGNORE INTO map_session_turns(bindingId,turnHash,nodeId) VALUES(?,?,?)',
+      )
+      let added = 0
+      let lastHash = b.lastTurnHash
+      for (const turn of turns.slice(startIndex)) {
+        const [key, ...aliases] = [...identities].map((identity) =>
+          JSON.stringify(['orca', identity, parentId, turn.question, turn.answer]),
+        )
+        const saved = this.insert(
+          b.mapId,
+          parentId,
+          { question: turn.question, answer: turn.answer, agent: b.agent },
+          key,
+          aliases,
+        )
+        if (!saved.duplicate) added++
+        parentId = saved.id
+        this.recordNodeSession(saved.id, b.sessionId, b.agent)
+        const h = turnDigest(turn.question, turn.answer)
+        saveTurn.run(b.id, h, saved.id)
+        lastHash = h
+      }
+      this.db
+        .prepare(
+          `UPDATE map_sessions
+          SET lastNodeId=?,lastTurnHash=?,lastSyncedAt=?,title=?,note=''
+          WHERE id=?`,
+        )
+        .run(parentId, lastHash, now, cleanTitle, b.id)
+      return {
+        added,
+        id: parentId,
+        mapId: b.mapId,
+        binding: this.getSessionBinding(b.id),
+      }
+    })
+  }
+  recordNodeSession(nodeId, sessionId, agent) {
+    if (typeof sessionId !== 'string' || !UUID_RE.test(sessionId)) return false
+    const ag = typeof agent === 'string' && agent.trim() ? agent.trim().slice(0, 48) : 'Orca'
+    this.db
+      .prepare('INSERT OR REPLACE INTO node_sessions(nodeId,sessionId,agent) VALUES(?,?,?)')
+      .run(nodeId, sessionId, ag)
+    return true
+  }
+  _hasAgentRunsTable() {
+    return !!this.db
+      .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_runs'")
+      .get()
+  }
+  sessionForNode(nodeId) {
+    const node = this.node(nodeId)
+    let ref = this.db.prepare('SELECT sessionId,agent FROM node_sessions WHERE nodeId=?').get(nodeId)
+    if (!ref) {
+      ref = this.db
+        .prepare(
+          `SELECT ms.sessionId,ms.agent FROM map_session_turns t
+          JOIN map_sessions ms ON ms.id=t.bindingId
+          WHERE t.nodeId=? AND ms.mapId=? LIMIT 1`,
+        )
+        .get(nodeId, node.mapId)
+    }
+    if (!ref) {
+      ref = this.db
+        .prepare('SELECT sessionId,agent FROM map_sessions WHERE mapId=? AND lastNodeId=? LIMIT 1')
+        .get(node.mapId, nodeId)
+    }
+    if (!ref && this._hasAgentRunsTable()) {
+      ref = this.db
+        .prepare(
+          `SELECT sessionId,agent FROM agent_runs
+          WHERE nodeId=? AND mapId=? AND sessionId IS NOT NULL
+          ORDER BY created DESC LIMIT 1`,
+        )
+        .get(nodeId, node.mapId)
+    }
+    if (!ref || typeof ref.sessionId !== 'string' || !UUID_RE.test(ref.sessionId)) return null
+    const binding = this.findSessionBinding(node.mapId, ref.sessionId)
+    let hasSameSessionChild = !!this.db
+      .prepare(
+        `SELECT 1 FROM nodes n
+        JOIN node_sessions ns ON ns.nodeId=n.id
+        WHERE n.mapId=? AND n.parentId=? AND ns.sessionId=? LIMIT 1`,
+      )
+      .get(node.mapId, nodeId, ref.sessionId)
+    if (!hasSameSessionChild && binding) {
+      hasSameSessionChild = !!this.db
+        .prepare(
+          `SELECT 1 FROM nodes n
+          JOIN map_session_turns t ON t.nodeId=n.id
+          WHERE n.mapId=? AND n.parentId=? AND t.bindingId=? LIMIT 1`,
+        )
+        .get(node.mapId, nodeId, binding.id)
+    }
+    if (!hasSameSessionChild && this._hasAgentRunsTable()) {
+      hasSameSessionChild = !!this.db
+        .prepare(
+          `SELECT 1 FROM nodes n
+          JOIN agent_runs r ON r.nodeId=n.id
+          WHERE n.mapId=? AND n.parentId=? AND r.sessionId=? LIMIT 1`,
+        )
+        .get(node.mapId, nodeId, ref.sessionId)
+    }
+    let bindingAdvanced = false
+    if (binding?.lastNodeId && binding.lastNodeId !== nodeId) {
+      bindingAdvanced = !!this.db
+        .prepare('SELECT 1 FROM nodes WHERE id=? AND mapId=?')
+        .get(binding.lastNodeId, node.mapId)
+    }
+    return {
+      sessionId: ref.sessionId,
+      agent: binding?.agent || ref.agent,
+      bindingId: binding?.id || null,
+      title: binding?.title || '',
+      isMapTail: !hasSameSessionChild && !bindingAdvanced,
+    }
+  }
+  nodeMatchesTurn(nodeId, sessionId, turn, bindingId = null) {
+    const node = this.node(nodeId)
+    const liveHash = turnDigest(turn.question, turn.answer)
+    if (liveHash === turnDigest(node.question, node.answer)) return true
+    if (bindingId) {
+      const matched = this.db
+        .prepare('SELECT 1 FROM map_session_turns WHERE bindingId=? AND turnHash=? AND nodeId=?')
+        .get(bindingId, liveHash, nodeId)
+      if (matched) return true
+    }
+    const runMatch = String(turn.question || '').match(/^\[Synapse ([\w-]+)\]\r?\n/)
+    if (runMatch && this._hasAgentRunsTable()) {
+      const matchedRun = this.db
+        .prepare('SELECT 1 FROM agent_runs WHERE id=? AND nodeId=? AND sessionId=?')
+        .get(runMatch[1], nodeId, sessionId)
+      if (matchedRun) return true
+    }
+    return false
   }
   // Layout changes wake idle views without changing content order or invalidating deletion previews.
   bumpLayout(mapId) {
@@ -521,7 +978,7 @@ export class Store {
     const tagMap = this.tagsMap(mapId)
     return this.db
       .prepare(
-        `SELECT id,parentId,agent,substr(question,1,160) question,substr(answer,1,200) answer
+        `SELECT id,parentId,agent,question,substr(answer,1,200) answer
       FROM nodes WHERE mapId=? AND (
         instr(lower(question),lower(?))
         OR instr(lower(answer),lower(?))
@@ -530,7 +987,11 @@ export class Store {
       ORDER BY rowid DESC LIMIT 25 OFFSET ?`,
       )
       .all(mapId, q, q, q, offset)
-      .map((n) => ({ ...n, tags: tagMap.get(n.id) || [] }))
+      .map((n) => ({
+        ...n,
+        question: snippet(questionBody(n.question), 160),
+        tags: tagMap.get(n.id) || [],
+      }))
   }
   context(id, limit = 12) {
     const turns = []

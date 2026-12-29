@@ -2,6 +2,26 @@
 
 All notable changes to Orca Synapse are documented in this file.
 
+## Unreleased
+
+### Added
+
+- In-session Agent follow-up continuation: clicking **继续追问** on the latest node of an active Orca Chat now appends directly to the original conversation without launching a duplicate chat or resending quoted history, while automatically falling back to a new context-carrying chat for middle nodes, closed/terminal/busy/diverged sessions, or manual/MCP nodes.
+- Live Orca session sync: explicitly bind any active Orca chat (including non-Synapse chats) to a map or branch node for one-click sync and optional background auto-sync, with pause/unbind controls and sliding-window deduplication.
+- Continue syncing subsequent rounds from chats launched via Agent follow-up automatically onto the captured reply node.
+
+### Fixed
+
+- Fix empty-map action button text clipping (`添加第一条问答`) by letting empty-state buttons size to their label and wrap cleanly in narrow sidebars.
+- Show replies after leading quotes in map cards, import previews, search and outlines. Preserve the complete original turn and flag limited Orca history.
+- Verify newly launched Orca chats with empty `places` using the launch worktree, session ID and agent metadata before sending the first follow-up.
+- Preserve Orca workspace selectors when listing agents, launching a follow-up and importing current chats. Resolve the underlying worktree ID for session checks and allow retrying agent discovery in the panel.
+
+### Changed
+
+- Split node detail actions into **继续追问** (continue in original chat when eligible), **开新分支** (always launch a new branched Agent chat with selected ancestor context), and **＋ 添加手记** (manual local note node), matching the branching semantics of Synapse.
+- Format Orca follow-ups with Markdown headings, numbered history and a separate current request. Preview the rendered prompt or inspect the exact text before sending.
+
 ## [0.5.0] - 2026-12-29
 
 ### Added

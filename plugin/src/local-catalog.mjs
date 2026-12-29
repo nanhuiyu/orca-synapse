@@ -3,7 +3,7 @@ import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { readdir, stat } from 'node:fs/promises'
 import { SessionLogReader } from './dsh-log.mjs'
-import { parseTranscript } from './import.mjs'
+import { followUpQuestion, parseTranscript, previewTurn, questionBody } from './import.mjs'
 import { logStamp, readLocal, searchRoots, supportsLocal, withLogFile } from './local-history.mjs'
 
 const UUID_RE = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
@@ -254,7 +254,7 @@ async function inspectEntry(entry, reader) {
   const rawTitle = clean(title)
   const isSynapse = /^\[Synapse [a-f0-9-]+\]/i.test(rawTitle)
   const display = isSynapse
-    ? asTitle(rawTitle.split('本次追问').at(-1)) || 'Synapse 追问 · ' + entry.id.slice(-6)
+    ? asTitle(followUpQuestion(title)) || 'Synapse 追问 · ' + entry.id.slice(-6)
     : rawTitle
       ? rawTitle.slice(0, 150)
       : '未命名会话 · ' + entry.id.slice(-6)
@@ -414,15 +414,15 @@ export class LocalHistory {
       expires: Date.now() + 300000,
       bytes,
     })
-    const question = turns[0]?.question || ''
-    const suggested = item.untitled ? question.split('本次追问\n').at(-1) : item.title
+    const question = questionBody(turns[0]?.question || '')
+    const suggested = item.untitled ? question : item.title
     return {
       token,
       title: asTitle(suggested) || asTitle(item.title),
       limited: parsed.limited,
       skipped: parsed.skipped,
       local: true,
-      turns: turns.map((t) => ({ question: t.question.slice(0, 112), answer: t.answer.slice(0, 90) })),
+      turns: turns.map(previewTurn),
     }
   }
   get(token) {

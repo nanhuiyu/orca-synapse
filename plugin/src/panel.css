@@ -163,12 +163,12 @@ path.wire {
 }
 article {
   position: absolute;
-  width: 252px;
-  height: 144px;
+  width: 300px;
+  height: 180px;
   background: var(--card);
   border: 1px solid var(--line);
   box-shadow: var(--shadow);
-  padding: 12px 14px;
+  padding: 11px 14px;
   border-radius: 13px;
   cursor: pointer;
 }
@@ -190,7 +190,7 @@ article:hover {
   background: var(--tint);
   border-radius: 5px;
   padding: 2px 7px;
-  max-width: 150px;
+  max-width: 175px;
   text-overflow: ellipsis;
   overflow: hidden;
   white-space: nowrap;
@@ -199,24 +199,26 @@ article:hover {
 article strong,
 article p {
   display: -webkit-box;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow: hidden;
   overflow-wrap: anywhere;
-  line-height: 1.5;
-  margin: 7px 0 0;
+  line-height: 1.45;
+  margin: 6px 0 0;
 }
 article strong {
-  font-size: 14px;
+  font-size: 13px;
 }
 article p {
   color: var(--muted);
   font-size: 12px;
+  margin-top: 5px;
 }
 .fold {
   position: absolute;
   right: -14px;
-  top: 58px;
+  top: 50%;
+  transform: translateY(-50%);
   height: 26px;
   padding: 0 6px;
   min-width: 26px;
@@ -261,6 +263,15 @@ footer {
 #empty span {
   font-size: 35px;
   color: var(--green);
+}
+#empty .row {
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+#empty .row > * {
+  flex: 0 0 auto;
+  padding: 7px 14px;
 }
 h2 {
   margin: 5px;
@@ -402,6 +413,102 @@ summary {
   }
 }
 
+#syncBar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+#syncBar .sync-status {
+  flex: 1;
+  min-width: 0;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#syncBar .sync-status.live {
+  color: var(--green);
+  font-weight: 550;
+}
+#syncBar button {
+  flex: none;
+  padding: 3px 8px;
+  font-size: 11px;
+}
+.sync-section {
+  margin-bottom: 14px;
+}
+.sync-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.sync-section-head button {
+  flex: none;
+  padding: 3px 9px;
+  font-size: 11px;
+}
+.sync-check {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 10px;
+  font-size: 12px;
+  color: var(--text);
+  cursor: pointer;
+}
+.sync-check input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  flex: none;
+  accent-color: var(--green);
+  cursor: pointer;
+}
+.sync-check span {
+  display: inline;
+  width: auto;
+  margin-top: 0;
+  font-size: 12px;
+}
+.sync-item {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 9px 10px;
+  margin-bottom: 8px;
+  background: var(--card);
+  overflow-wrap: anywhere;
+}
+.sync-item strong {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin: 4px 0;
+}
+.sync-item .row {
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+.sync-item .row > * {
+  flex: 0 0 auto;
+}
+.sync-item .row button {
+  padding: 4px 9px;
+  font-size: 11px;
+}
+.sync-note {
+  color: var(--danger);
+  font-size: 11px;
+  margin-top: 4px;
+}
 #jobs {
   border-top: 1px solid var(--line);
   max-height: 21vh;
@@ -439,6 +546,17 @@ summary {
   max-height: 28vh;
   overflow: auto;
   margin: 8px 0;
+}
+#body .preview .prompt-preview {
+  max-height: 38vh;
+  overflow: auto;
+  margin: 8px 0;
+}
+.preview > button {
+  margin-top: 8px;
+}
+.md.prompt-preview > .md-h2 {
+  color: var(--green);
 }
 #body div > button.primary:not(.row button):not(.mcp-head button) {
   width: 100%;
@@ -569,6 +687,32 @@ summary {
 }
 .detail-actions {
   margin-bottom: 8px;
+}
+.detail-actions button.branch-btn {
+  color: var(--green);
+  border-color: var(--green);
+  background: var(--tint);
+}
+.detail-actions button.branch-btn:hover:enabled {
+  background: #007569;
+  color: #fff;
+  border-color: #007569;
+}
+.agent-hint {
+  font-size: 12px;
+  color: var(--muted);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin: 0 0 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.agent-hint.live {
+  color: var(--green);
+  background: var(--tint);
+  border-color: var(--wire);
 }
 .detail-actions button.subtle-danger:hover:enabled {
   color: var(--danger);
@@ -731,7 +875,7 @@ summary {
   text-underline-offset: 2px;
 }
 article.has-tags p {
-  -webkit-line-clamp: 1;
+  -webkit-line-clamp: 2;
 }
 .node-tags {
   display: flex;

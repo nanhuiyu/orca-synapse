@@ -268,6 +268,7 @@ function createHistoryDialog({
             mapId: target.value || null,
             title: name.value,
             parentId: parent?.id ?? null,
+            autoSync: Boolean(autoSyncBox && !autoSyncWrap.hidden && autoSyncBox.checked),
           })
           previews.clear()
           if (wrapper.isConnected) await reveal(result)
@@ -308,12 +309,26 @@ function createHistoryDialog({
       name.setAttribute('aria-label', '新地图名称')
       if (chosen.size > 1) name.value = '会话合集 · ' + new Date().toLocaleDateString('zh-CN')
       const total = el('p')
+      let autoSyncWrap, autoSyncBox
+      if (catalog?.mode !== 'local') {
+        autoSyncWrap = el('label', undefined, 'sync-check')
+        autoSyncBox = el('input')
+        autoSyncBox.type = 'checkbox'
+        autoSyncBox.checked = live
+        autoSyncWrap.append(autoSyncBox, el('span', '导入后持续自动同步新问答'))
+      }
       if (parent) {
         target.value = mapAtOpen
         target.disabled = true
         destination.append(el('p', '接入当前节点 · ' + parent.question))
       }
-      destination.append(el('strong', '导入位置'), target, name, total)
+      destination.append(
+        el('strong', '导入位置'),
+        target,
+        name,
+        ...(autoSyncWrap ? [autoSyncWrap] : []),
+        total,
+      )
       const loadingKeys = new Set()
       let nameEdited = false
       function syncDefaultTitle() {
@@ -329,13 +344,15 @@ function createHistoryDialog({
       function update() {
         let n = 0,
           invalid = false,
-          badRange = false
+          badRange = false,
+          anySyncable = false
         for (const key of chosen.keys()) {
           const p = previews.get(key)
           if (!p || !p.turns.length) {
             invalid = true
             continue
           }
+          if (p.syncable) anySyncable = true
           if (p.start > p.end) {
             invalid = true
             badRange = true
@@ -343,6 +360,7 @@ function createHistoryDialog({
           }
           n += p.end - p.start + 1
         }
+        if (autoSyncWrap) autoSyncWrap.hidden = !anySyncable
         name.hidden = !!target.value
         total.textContent = badRange
           ? '起始轮次不能晚于结束轮次，请调整范围。'
@@ -432,7 +450,7 @@ function createHistoryDialog({
             p.local ? '本机日志' : 'Orca',
             p.turns.length + ' 轮可导入',
             p.skipped && '跳过 ' + p.skipped + ' 轮',
-            p.limited && '仅含近期记录',
+            p.limited && (p.local ? '仅含近期记录' : '仅含最近 100 条记录，较早的问答未显示'),
             p.working && '末轮可能仍在进行',
           ].filter(Boolean)
           card.append(el('p', info.join(' · ')))
@@ -497,8 +515,10 @@ function createHistoryDialog({
             !local &&
             !p?.local &&
             (!p || p.limited || p.skipped || !p.turns.length)
-          )
+          ) {
+            if (p?.limited) card.append(el('p', '如需更早的问答，可改读本机日志后重新选择导入范围。'))
             card.append(button('改读此会话的本机日志', () => show(s, card, true)))
+          }
           update()
         }
       }
