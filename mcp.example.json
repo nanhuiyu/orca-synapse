@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "synapse": {
+      "command": "node",
+      "args": [
+        "/path/to/orca-synapse/server.mjs"
+      ]
+    }
+  }
+}

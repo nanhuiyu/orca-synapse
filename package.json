@@ -1,0 +1,44 @@
+{
+  "name": "orca-synapse",
+  "version": "0.5.0",
+  "description": "Branching conversation maps for Orca, VS Code and the local Web workbench, with a shared SQLite database and MCP server.",
+  "license": "MIT",
+  "type": "module",
+  "keywords": [
+    "orca",
+    "orca-plugin",
+    "mcp",
+    "model-context-protocol",
+    "ai-agent",
+    "conversation-map",
+    "codex",
+    "claude-code",
+    "deepseek"
+  ],
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "setup": "node setup.mjs",
+    "setup:portable": "node setup.mjs --portable",
+    "start": "node server.mjs",
+    "web": "node web.mjs",
+    "package:vsix": "node scripts/package-vsix.mjs",
+    "test:vsix": "npm run package:vsix && node test/vsix-smoke.mjs",
+    "format": "prettier --write --no-semi --single-quote --print-width 105 server.mjs web.mjs setup.mjs plugin/src/worker.mjs plugin/src/cli-path.mjs plugin/src/history.mjs plugin/src/local-history.mjs plugin/src/local-catalog.mjs plugin/src/local-rpc.mjs plugin/src/mcp-meta.mjs plugin/src/markdown.js plugin/src/history-panel.js plugin/src/panel.js plugin/src/panel.css plugin/src/panel.html plugin/src/store.mjs plugin/src/runs.mjs plugin/src/prompt.mjs plugin/src/import.mjs plugin/src/worker.test.ts vscode-extension/bridge.mjs vscode-extension/extension.cjs scripts/*.mjs test/*.mjs",
+    "format:check": "prettier --check --no-semi --single-quote --print-width 105 server.mjs web.mjs setup.mjs plugin/src/worker.mjs plugin/src/cli-path.mjs plugin/src/history.mjs plugin/src/local-history.mjs plugin/src/local-catalog.mjs plugin/src/local-rpc.mjs plugin/src/mcp-meta.mjs plugin/src/markdown.js plugin/src/history-panel.js plugin/src/panel.js plugin/src/panel.css plugin/src/panel.html plugin/src/store.mjs plugin/src/runs.mjs plugin/src/prompt.mjs plugin/src/import.mjs plugin/src/worker.test.ts vscode-extension/bridge.mjs vscode-extension/extension.cjs scripts/*.mjs test/*.mjs",
+    "test": "node --test test/*.test.mjs",
+    "test:ui": "node test/panel-smoke.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@vscode/vsce": "^4.1.1",
+    "esbuild": "^0.28.2",
+    "fflate": "^0.8.4",
+    "playwright-core": "^1.66.1",
+    "prettier": "^3.10.3"
+  }
+}
